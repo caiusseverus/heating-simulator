@@ -65,9 +65,9 @@ The `steady_state_temperature` entity includes the following attributes:
 |---|---|---|
 | `sensor.*_radiator_temperature` | Radiator mean water/metal temperature | °C |
 | `sensor.*_applied_flow_temperature` | Supply temperature applied to the radiator | °C |
-| `sensor.*_radiator_heat_input` | Q_in: heat transferred from boiler into the radiator | W |
+| `sensor.*_radiator_heat_input` | Water-side heat input, negative when cooler supply water removes heat | W |
 | `sensor.*_radiator_heat_output` | Q_out: heat emitted by the radiator to the room | W |
-| `sensor.*_radiator_return_temperature` | Estimated radiator return water temperature (AMTD approximation, clamped to T_room) | °C |
+| `sensor.*_radiator_return_temperature` | Outlet temperature of the well-mixed radiator water | °C |
 
 `sensor.*_radiator_heat_output` includes additional attributes:
 

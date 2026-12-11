@@ -133,3 +133,18 @@ Plan checked against the three selected modes and both radiator model entry poin
 - Weather, Load and Combined are opt-in for both radiator models. The coordinator samples on a fixed 10-second grid, preserves manual supply separately, and restores the live room target.
 - Checks covered both models with closed and open valves, catch-up over multiple sample points, target changes at a boundary, reset, snapshots, and re-enabling the manual input. All 28 tests passed.
 - Local options checks exercised the schemas and handlers. A live Home Assistant UI and reload smoke test remains pending.
+
+## December 11 commit review
+- [x] Trace valve, compensation and entity configuration paths.
+- [x] Run regression tests and verify findings.
+
+### Review results
+All 28 unit tests passed. Startup entity publication precedes the initial compensation sample. A falling supply command also exposes inconsistent return temperature and heat transfer in both radiator models. Verified the latter with a 55 °C radiator and 30 °C supply. Live Home Assistant setup was not exercised.
+
+## Fix December 11 review findings
+- [x] Align signed water heat transfer and outlet diagnostics in both radiator models.
+- [x] Publish the applied supply after startup restoration and compensation.
+- [x] Verify both regressions and run the full suite.
+
+### Fix verification
+All 30 unit tests passed. The startup sensor smoke check observed an unknown initial value followed by the compensated supply and matching diagnostics. Both radiator models passed water-side energy balance checks with hotter and cooler supply and a closed valve. Python compilation and whitespace checks passed. Verification used local fixtures rather than a live Home Assistant restart.

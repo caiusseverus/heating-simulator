@@ -539,6 +539,7 @@ class HeatingSimulator:
         self._last_update_time = time.monotonic()
         if self.compensation_enabled:
             self._update_compensated_flow()
+            self._notify_listeners()
             self._next_compensation_time = self._last_update_time + self.compensation.interval
             self._unsub_compensation = async_track_time_interval(
                 self.hass,

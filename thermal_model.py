@@ -30,7 +30,7 @@ Three models are available:
    Heat output to room follows BS EN 442 power law.
 
    C_rad·dT_rad/dt = Q_in − Q_out
-     Q_in  = valve × m_dot_max × C_water × (T_flow − T_rad)   [clamp T_rad ≤ T_flow]
+     Q_in  = valve × m_dot_max × C_water × (T_flow − T_rad)
      Q_out = K_rad × |T_rad − T_room|^n × sign(T_rad − T_room)
 
    C_room·dT_room/dt = Q_out − K_loss·(T_room − T_ext)
@@ -556,7 +556,7 @@ class WetRadiatorModel:
     ----------
     Q_in   = valve_fraction × m_dot_max × C_water × (T_flow − T_rad)
              — heat delivered by hot water to radiator body
-             — naturally zero when T_rad ≥ T_flow (cannot overheat)
+             — negative when cooler supply water draws heat from the radiator
 
     Q_out  = K_rad × |ΔT_rad_room|^n × sign(ΔT)
              — heat emitted by radiator to room (BS EN 442 power law)
@@ -789,9 +789,8 @@ class WetRadiatorModel:
 
         # --- Heat input to radiator from boiler ---
         # Water carries (T_flow - T_rad) * m_dot * C_water watts into radiator
-        # If T_rad >= T_flow no heat flows in (physically cannot overheat)
         effective_flow = _valve_flow(effective_valve, self.valve_characteristic, self.valve_curve)
-        delta_flow = max(0.0, self.flow_temperature - self.t_rad)
+        delta_flow = self.flow_temperature - self.t_rad
         q_in = effective_flow * self.flow_rate_max * C_WATER * delta_flow
 
         # --- Heat output from radiator to room ---
@@ -840,17 +839,8 @@ class WetRadiatorModel:
 
     @property
     def return_temperature(self) -> float:
-        """
-        Estimated radiator return temperature using the Arithmetic Mean Temperature
-        Difference (AMTD) approximation:
-            T_return = 2·T_rad − T_flow
-
-        This avoids the singularity in the energy-balance method (Q / (ṁ·Cp)) when
-        mass flow approaches zero at low valve positions.  The result is clamped to
-        at least T_room — the return can never be cooler than the room.
-        """
-        t_return = 2.0 * self.t_rad - self.flow_temperature
-        return max(t_return, self.t_room)
+        """Outlet temperature of the well-mixed radiator water node."""
+        return self.t_rad
 
     @property
     def extra_state(self) -> dict:
@@ -885,7 +875,7 @@ class R2C2RadiatorModel:
     Heat flows
     ----------
     Boiler → radiator:
-      Q_in  = valve × ṁ_max × C_water × max(0, T_flow − T_rad)
+      Q_in  = valve × ṁ_max × C_water × (T_flow − T_rad)
 
     Radiator output split (BS EN 442 / ISO 11855):
       A panel radiator's convective fraction varies by type:
@@ -1160,7 +1150,7 @@ class R2C2RadiatorModel:
 
         # --- Radiator heat input from boiler ---
         effective_flow = _valve_flow(effective_valve, self.valve_characteristic, self.valve_curve)
-        delta_flow = max(0.0, self.flow_temperature - self.t_rad)
+        delta_flow = self.flow_temperature - self.t_rad
         q_in = effective_flow * self.flow_rate_max * C_WATER * delta_flow
 
         # --- Radiator heat output split (BS EN 442 / ISO 11855) ---
@@ -1247,9 +1237,8 @@ class R2C2RadiatorModel:
 
     @property
     def return_temperature(self) -> float:
-        """AMTD return temperature estimate, clamped to T_air."""
-        t_return = 2.0 * self.t_rad - self.flow_temperature
-        return max(t_return, self.t_air)
+        """Outlet temperature of the well-mixed radiator water node."""
+        return self.t_rad
 
     @property
     def nominal_output_at_dt50(self) -> float:

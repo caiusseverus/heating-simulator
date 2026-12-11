@@ -621,7 +621,10 @@ class FlowTemperatureSensor(_Base):
         self._attr_unique_id = f"{entry.entry_id}_flow_temperature"
 
     @property
-    def native_value(self) -> float:
+    def native_value(self) -> float | None:
+        if self._sim.compensation_enabled:
+            result = self._sim.compensation_result
+            return result.flow_temperature if result is not None else None
         return self._sim.model.flow_temperature
 
     @property

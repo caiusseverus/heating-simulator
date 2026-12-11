@@ -180,10 +180,10 @@ C_room · dT_room/dt = Q_out + Q_internal − K_eff · (T_room − T_ext)
 **Heat input from boiler:**
 
 ```
-Q_in = valve × ṁ_max × C_water × max(0, T_flow − T_rad)
+Q_in = flow_fraction × ṁ_max × C_water × (T_flow − T_rad)
 ```
 
-The `max(0, ...)` term means Q_in falls to zero when the radiator reaches flow temperature — the radiator cannot be overheated.
+Cooler supply water draws heat from the radiator, giving negative Q_in. Water-side heat transfer is zero when there is no flow.
 
 **Heat output to room (BS EN 442 power law):**
 
@@ -222,13 +222,7 @@ configured maximum mass flow. The table below shows the two presets.
 
 **Pipe delay:** An optional FIFO queue buffers the valve command so the radiator only sees flow commanded `N` seconds ago. The queue is 1-second resolution, accumulated correctly across arbitrary update intervals.
 
-**Return temperature estimate (AMTD approximation):**
-
-```
-T_return = 2·T_rad − T_flow   (clamped to ≥ T_room)
-```
-
-This avoids the singularity in the energy-balance method at low flow rates.
+The model treats the radiator water as well mixed, so the outlet temperature equals `T_rad`. With the valve closed, this reading is the temperature of the standing water.
 
 ### Parameters
 
@@ -301,7 +295,7 @@ C_fab · dT_fab/dt = Q_rad + Q_solar_fab
 **Radiator heat input** (same as the wet radiator model):
 
 ```
-Q_in = valve × ṁ_max × C_water × max(0, T_flow − T_rad)
+Q_in = flow_fraction × ṁ_max × C_water × (T_flow − T_rad)
 ```
 
 **Radiator heat output split (BS EN 442 / ISO 11855):**

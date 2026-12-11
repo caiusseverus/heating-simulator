@@ -285,6 +285,15 @@ class RadiatorCompensationTimingTests(unittest.TestCase):
         sim.hass.track_interval = lambda *args: sim.hass.intervals.append(args)
         return sim, clock
 
+    def test_startup_publishes_first_compensated_supply(self):
+        sim, _ = self.make_simulator("weather")
+        published = []
+        sim.register_listener(lambda: published.append(
+            (sim.model.flow_temperature, sim.compensation_result.flow_temperature)
+        ))
+        asyncio.run(sim.async_start())
+        self.assertEqual(published, [(30.0, 30.0)])
+
     def test_weather_samples_at_boundaries_even_when_callback_is_late(self):
         sim, clock = self.make_simulator("weather", outdoor_profile=lambda t: 20.0 - t / 2)
         asyncio.run(sim.async_start())
