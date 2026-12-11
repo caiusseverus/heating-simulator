@@ -148,3 +148,32 @@ All 28 unit tests passed. Startup entity publication precedes the initial compen
 
 ### Fix verification
 All 30 unit tests passed. The startup sensor smoke check observed an unknown initial value followed by the compensated supply and matching diagnostics. Both radiator models passed water-side energy balance checks with hotter and cooler supply and a closed valve. Python compilation and whitespace checks passed. Verification used local fixtures rather than a live Home Assistant restart.
+
+## Pipe delay and compensation publication report verification
+
+Scope is verification against the checked-out revision. The plan covers both radiator models and the coordinator's scheduled publication path.
+
+- [x] Confirm the revision and trace both reported paths in the current source.
+- [x] Reproduce coarse and fine stepping with a 15-second delay in both models.
+- [x] Reproduce a coincident compensation sample and sensor publication, then check the following step.
+- [x] Run the regression suite and record the verdict and verification limits.
+
+### Verification results
+
+- Both reports reproduce on local `dev` at `4135b4f`. With a 15-second pipe delay, 70 °C supply, 0.03 kg/s maximum flow and a fully open valve, one 60-second model step records zero water-side heat input and leaves both radiators near 18 °C. Six 10-second steps reach 41.35 °C and 41.83 °C. The coordinator reproduces this difference when weather compensation inserts 10-second steps while holding supply at 70 °C in both runs.
+- In both models, a publication exactly at the 70-to-30 °C compensation boundary pairs the new supply and roughly 57 °C return with about +2.72 kW of cached water-side heat input. The next positive-duration step records negative heat input. The result also reproduces when the compensation callback runs before the publication callback.
+- All 30 existing unit tests passed. Verification used the local fake-clock coordinator harness and pure-Python models. No runtime code changed or live Home Assistant instance was exercised.
+
+## Fix pipe delay and compensation publication
+
+The plan covers both radiator models, persisted model state, and the scheduled sensor path.
+
+- [x] Share a queue of delayed valve transitions across both radiator models. Split the physical step at each due transition and preserve pending commands across restore, including migration from one-second queue snapshots.
+- [x] Use the live supply, return, and effective valve position for the published water-side heat input. Keep the last integrated heat input available to existing model callers.
+- [x] Cover coarse stepping, fractional commands, restored delays, and coincident compensation and publication. Run the full suite and review the diff.
+
+### Verification results
+
+- Both models now integrate exactly 45 seconds of flow during the 60-second reproduction with a 15-second delay, whether compensation is disabled or adds 10-second steps. Versus `HEAD`, the previous runs integrated 0 and 40 seconds respectively. The Euler solver still gives slightly different temperatures with different step sizes. A sampled zero-delay run gave identical integration results before and after the change.
+- The published heat input follows the current supply, return, and effective valve at the compensation boundary in both callback orders. Model snapshots preserve fractional pending delays and restore older one-second queues.
+- All 34 unit tests pass, along with Python compilation and `git diff --check`. Verification used a fake-clock coordinator and local sensor fixtures without a live Home Assistant instance.

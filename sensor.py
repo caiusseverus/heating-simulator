@@ -704,7 +704,7 @@ class RadiatorQInSensor(_Base):
 
     @property
     def native_value(self):
-        return round(self._sim.model.q_in_watts, 1)
+        return round(self._sim.model.current_water_heat_input, 1)
 
 
 class RadiatorQOutSensor(_Base):

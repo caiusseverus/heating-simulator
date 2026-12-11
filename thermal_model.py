@@ -35,7 +35,7 @@ Three models are available:
 
    C_room·dT_room/dt = Q_out − K_loss·(T_room − T_ext)
 
-   Pipe delay is modelled as a first-in-first-out queue of flow fractions
+   Pipe delay is modelled as a first-in-first-out queue of valve changes
    so the radiator only sees flow that was commanded N seconds ago.
 
 All models expose a common interface:
@@ -53,6 +53,7 @@ All models expose a common interface:
 from __future__ import annotations
 import math
 from collections import deque
+from collections.abc import Callable
 from typing import Any
 
 
@@ -540,10 +541,123 @@ class R2C2ThermalModel:
 
 
 # ---------------------------------------------------------------------------
+# Shared radiator valve timing
+# ---------------------------------------------------------------------------
+
+class _ValveDelay:
+    """Deliver valve commands at their due times on the model clock."""
+
+    def __init__(self, delay: float) -> None:
+        self.delay = max(0.0, delay)
+        self.position = 0.0
+        self._time = 0.0
+        self._pending: deque[tuple[float, float]] = deque()
+
+    def set_position(self, position: float) -> None:
+        if self.delay > 0.0:
+            self._pending.append((self._time + self.delay, position))
+        else:
+            self.position = position
+
+    def integrate(self, dt: float, max_sub: float, euler: Callable[[float], None]) -> None:
+        end = self._time + dt
+        while self._pending and self._pending[0][0] <= end:
+            due, position = self._pending.popleft()
+            elapsed = due - self._time
+            self._integrate_interval(elapsed, max_sub, euler)
+            dt -= elapsed
+            self._time = due
+            self.position = position
+        self._integrate_interval(dt, max_sub, euler)
+        self._time = end
+
+    @staticmethod
+    def _integrate_interval(dt: float, max_sub: float, euler: Callable[[float], None]) -> None:
+        while dt > 0.0:
+            sub = min(dt, max_sub)
+            euler(sub)
+            dt -= sub
+
+    def to_state_dict(self) -> dict[str, Any]:
+        return {
+            "delay": self.delay,
+            "position": self.position,
+            "pending": [[due - self._time, position] for due, position in self._pending],
+        }
+
+    def restore(self, state: dict[str, Any], command: float) -> None:
+        if self.delay <= 0.0:
+            self.position = command
+            return
+
+        pipe = state.get("pipe_delay_state")
+        if isinstance(pipe, dict):
+            # When the configured delay changes, keep the age of each command.
+            delay_change = self.delay - float(pipe.get("delay"))
+            position = float(pipe.get("position"))
+            pending = deque()
+            for remaining, target in pipe.get("pending", ()):
+                remaining = float(remaining) + delay_change
+                target = float(target)
+                if remaining <= 0.0:
+                    position = target
+                else:
+                    pending.append((self._time + remaining, target))
+            self.position = position
+            self._pending = pending
+            return
+
+        slots = state.get("pipe_queue")
+        if isinstance(slots, list):
+            # Older snapshots store one command per second, with the head applied now.
+            size = max(1, int(round(self.delay)))
+            slots = [float(position) for position in slots[-size:]]
+            slots = [0.0] * (size - len(slots)) + slots
+            self.position = slots[0]
+            self._pending.clear()
+            phase = _clamp(float(state.get("pipe_accum", 0.0)), 0.0, 1.0)
+            for second, (previous, position) in enumerate(zip(slots, slots[1:] + [command]), 1):
+                if position != previous:
+                    self._pending.append((self._time + second - phase, position))
+            return
+
+        last_position = self._pending[-1][1] if self._pending else self.position
+        if command != last_position:
+            self.set_position(command)
+
+
+class _RadiatorModel:
+    """Common water-side behavior for the radiator models."""
+
+    def __init__(self, pipe_delay: float) -> None:
+        self.pipe_delay = pipe_delay
+        self.valve_fraction = 0.0
+        self._pipe = _ValveDelay(pipe_delay)
+
+    @property
+    def power_setpoint(self) -> float:
+        return self.valve_fraction
+
+    def set_power_fraction(self, fraction: float) -> None:
+        """Set valve position 0–1."""
+        fraction = _clamp(fraction, 0.0, 1.0)
+        if fraction != self.valve_fraction:
+            self.valve_fraction = fraction
+            self._pipe.set_position(fraction)
+
+    @property
+    def current_water_heat_input(self) -> float:
+        """Water-side heat flow at the current supply, return and valve position."""
+        position = self._pipe.position if self.pipe_delay > 0.0 else self.valve_fraction
+        flow = _valve_flow(position, self.valve_characteristic, self.valve_curve)
+        return flow * self.flow_rate_max * C_WATER * (self.flow_temperature - self.t_rad)
+
+
+# ---------------------------------------------------------------------------
 # Model 3 — Wet Radiator
 # ---------------------------------------------------------------------------
 
-class WetRadiatorModel:
+class WetRadiatorModel(_RadiatorModel):
     """
     Explicit wet radiator model with valve position control.
 
@@ -622,6 +736,7 @@ class WetRadiatorModel:
         *,
         valve_curve: tuple[tuple[float, float], ...] | None = None,
     ):
+        super().__init__(pipe_delay)
         self.flow_temperature = flow_temperature
         self.c_radiator = c_radiator
         self.k_radiator = k_radiator
@@ -629,7 +744,6 @@ class WetRadiatorModel:
         self.flow_rate_max = flow_rate_max
         self.heat_loss_coeff = heat_loss_coeff
         self.c_room = c_room
-        self.pipe_delay = pipe_delay
         self.valve_characteristic = valve_characteristic
         self.valve_curve = valve_curve
 
@@ -637,23 +751,10 @@ class WetRadiatorModel:
         self.t_rad: float = initial_temp    # radiator starts cold (= room temp)
         self.t_room: float = initial_temp
         self.external_temperature: float = initial_external_temp
-        self.valve_fraction: float = 0.0   # 0–1 (= power_setpoint)
 
         # Disturbance inputs (F-05, F-06, F-14) — default to neutral values.
         self.internal_gain_watts: float = 0.0   # F-05: occupancy + cooking (W)
         self.weather_k_multiplier: float = 1.0  # F-06/F-14: wind/rain factor on K
-
-        # Pipe delay queue.
-        # Each slot represents exactly 1 second of simulated time.
-        # _pipe_accum tracks fractional seconds elapsed since the last push,
-        # so the queue advances in real simulated-time seconds regardless of
-        # how large dt is on each step() call.
-        self._pipe_queue: deque[float] = deque()
-        self._pipe_queue_size: int = max(1, int(round(pipe_delay)))  # slots = seconds
-        self._pipe_accum: float = 0.0   # seconds accumulated since last push
-        # Pre-fill with zeros (pipe starts cold / valve closed)
-        for _ in range(self._pipe_queue_size):
-            self._pipe_queue.append(0.0)
 
         # Diagnostics
         self.effective_heater_power: float = 0.0   # Q_out (W to room)
@@ -667,14 +768,6 @@ class WetRadiatorModel:
     def temperature(self) -> float:
         """Primary output — room temperature."""
         return self.t_room
-
-    @property
-    def power_setpoint(self) -> float:
-        return self.valve_fraction
-
-    def set_power_fraction(self, fraction: float) -> None:
-        """Set valve position 0–1."""
-        self.valve_fraction = _clamp(fraction, 0.0, 1.0)
 
     def set_external_temperature(self, temp: float) -> None:
         self.external_temperature = temp
@@ -700,8 +793,7 @@ class WetRadiatorModel:
             "q_out_watts": self.q_out_watts,
             "internal_gain_watts": self.internal_gain_watts,
             "weather_k_multiplier": self.weather_k_multiplier,
-            "pipe_queue": list(self._pipe_queue),
-            "pipe_accum": self._pipe_accum,
+            "pipe_delay_state": self._pipe.to_state_dict(),
         }
 
     def from_state_dict(self, state: dict[str, Any]) -> None:
@@ -725,19 +817,7 @@ class WetRadiatorModel:
             self.internal_gain_watts = float(state["internal_gain_watts"])
         if "weather_k_multiplier" in state:
             self.weather_k_multiplier = max(0.0, float(state["weather_k_multiplier"]))
-        pipe_queue = state.get("pipe_queue")
-        if isinstance(pipe_queue, list):
-            cleaned = [float(v) for v in pipe_queue]
-            if self.pipe_delay > 0:
-                target_len = self._pipe_queue_size
-                cleaned = cleaned[-target_len:]
-                if len(cleaned) < target_len:
-                    cleaned = ([0.0] * (target_len - len(cleaned))) + cleaned
-                self._pipe_queue = deque(cleaned)
-            else:
-                self._pipe_queue = deque()
-        if "pipe_accum" in state:
-            self._pipe_accum = max(0.0, float(state["pipe_accum"]))
+        self._pipe.restore(state, self.valve_fraction)
 
     def step(self, dt: float) -> None:
         if dt <= 0:
@@ -746,52 +826,11 @@ class WetRadiatorModel:
         # Minimum charging tau = C_rad / (m_dot_max * C_water)
         min_tau = self.c_radiator / max(0.001, self.flow_rate_max * C_WATER)
         max_sub = max(0.5, min_tau / 10.0)
-        remaining = dt
-        while remaining > 0:
-            sub = min(remaining, max_sub)
-            self._euler(sub)
-            remaining -= sub
-        self._update_diagnostics(dt)
-
-    def _delayed_valve(self, dt: float) -> float:
-        """Return the valve fraction that the radiator actually sees after pipe delay."""
-        if self.pipe_delay <= 0:
-            return self.valve_fraction
-        # Push current command into back of queue
-        # (approximate: push once per step, not per sub-step for simplicity)
-        # The queue is filled during _euler at sub-step level would be too expensive;
-        # instead we update at the step level here and use a simple approximation.
-        return self._pipe_queue[0]
-
-    def _push_pipe_queue(self, dt: float) -> None:
-        """Advance the pipe delay queue by dt seconds of simulated time.
-
-        Each slot in the queue represents 1 second.  We accumulate fractional
-        seconds in _pipe_accum and push a new slot for every whole second that
-        elapses, so the actual delay is pipe_delay seconds of simulation time
-        regardless of the update interval.
-        """
-        if self.pipe_delay <= 0:
-            return
-        self._pipe_accum += dt
-        while self._pipe_accum >= 1.0:
-            self._pipe_accum -= 1.0
-            self._pipe_queue.append(self.valve_fraction)
-            if len(self._pipe_queue) > self._pipe_queue_size:
-                self._pipe_queue.popleft()
+        self._pipe.integrate(dt, max_sub, self._euler)
+        self._update_diagnostics()
 
     def _euler(self, dt: float) -> None:
-        # Effective valve seen at radiator (with pipe delay)
-        if self.pipe_delay > 0:
-            effective_valve = self._pipe_queue[0] if self._pipe_queue else 0.0
-        else:
-            effective_valve = self.valve_fraction
-
-        # --- Heat input to radiator from boiler ---
-        # Water carries (T_flow - T_rad) * m_dot * C_water watts into radiator
-        effective_flow = _valve_flow(effective_valve, self.valve_characteristic, self.valve_curve)
-        delta_flow = self.flow_temperature - self.t_rad
-        q_in = effective_flow * self.flow_rate_max * C_WATER * delta_flow
+        q_in = self.current_water_heat_input
 
         # --- Heat output from radiator to room ---
         # BS EN 442 power law: Q = K * |ΔT|^n
@@ -819,8 +858,7 @@ class WetRadiatorModel:
         self.q_out_watts = q_out
         self.effective_heater_power = q_out  # what matters for the room
 
-    def _update_diagnostics(self, dt: float) -> None:
-        self._push_pipe_queue(dt)
+    def _update_diagnostics(self) -> None:
         k_eff = self.heat_loss_coeff * self.weather_k_multiplier
         self.heating_rate = (self.q_out_watts + self.internal_gain_watts) / self.c_room
         self.heat_loss_rate = k_eff * (self.t_room - self.external_temperature) / self.c_room
@@ -848,7 +886,7 @@ class WetRadiatorModel:
             "radiator_temperature": round(self.t_rad, 2),
             "internal_gain_w": round(self.internal_gain_watts, 1),
             "weather_k_multiplier": round(self.weather_k_multiplier, 3),
-            "q_in_watts": round(self.q_in_watts, 1),
+            "q_in_watts": round(self.current_water_heat_input, 1),
             "q_out_watts": round(self.q_out_watts, 1),
             "return_temperature": round(self.return_temperature, 2),
             "nominal_output_w_at_dt50": round(self.nominal_output_at_dt50, 1),
@@ -862,7 +900,7 @@ class WetRadiatorModel:
 # Model 4 — R2C2 Room + Wet Radiator (full combined model)
 # ---------------------------------------------------------------------------
 
-class R2C2RadiatorModel:
+class R2C2RadiatorModel(_RadiatorModel):
     """
     Full combined model: wet radiator heating an R2C2 two-node room with solar gain.
 
@@ -962,13 +1000,13 @@ class R2C2RadiatorModel:
         valve_curve: tuple[tuple[float, float], ...] | None = None,
     ):
         # Radiator parameters
+        super().__init__(pipe_delay)
         self.flow_temperature = flow_temperature
         self.c_radiator = c_radiator
         self.k_radiator = k_radiator
         self.radiator_exponent = radiator_exponent
         self.radiator_convective_fraction = radiator_convective_fraction
         self.flow_rate_max = flow_rate_max
-        self.pipe_delay = pipe_delay
         self.valve_characteristic = valve_characteristic
         self.valve_curve = valve_curve
 
@@ -989,20 +1027,10 @@ class R2C2RadiatorModel:
         self.t_fabric: float = initial_temp
         self.external_temperature: float = initial_external_temp
         self.solar_irradiance: float = initial_solar
-        self.valve_fraction: float = 0.0      # 0–1
 
         # Disturbance inputs (F-05, F-06, F-14) — default to neutral values.
         self.internal_gain_watts: float = 0.0   # F-05: occupancy + cooking (W) → air node
         self.weather_k_multiplier: float = 1.0  # F-06/F-14: wind/rain factor on external resistances
-
-        # Pipe delay FIFO queue — each slot = 1 second of simulated time.
-        # _pipe_accum accumulates fractional seconds so the queue advances
-        # in real simulation-time seconds regardless of step size.
-        self._pipe_queue: deque[float] = deque()
-        self._pipe_queue_size: int = max(1, int(round(pipe_delay)))
-        self._pipe_accum: float = 0.0
-        for _ in range(self._pipe_queue_size):
-            self._pipe_queue.append(0.0)
 
         # Diagnostics (updated each step)
         self.effective_heater_power: float = 0.0  # total Q_out W from radiator
@@ -1024,14 +1052,6 @@ class R2C2RadiatorModel:
     def temperature(self) -> float:
         """Primary output — room air temperature."""
         return self.t_air
-
-    @property
-    def power_setpoint(self) -> float:
-        return self.valve_fraction
-
-    def set_power_fraction(self, fraction: float) -> None:
-        """Set valve position 0–1."""
-        self.valve_fraction = _clamp(fraction, 0.0, 1.0)
 
     def set_external_temperature(self, temp: float) -> None:
         self.external_temperature = temp
@@ -1069,8 +1089,7 @@ class R2C2RadiatorModel:
             "fabric_heat_flux": self.fabric_heat_flux,
             "internal_gain_watts": self.internal_gain_watts,
             "weather_k_multiplier": self.weather_k_multiplier,
-            "pipe_queue": list(self._pipe_queue),
-            "pipe_accum": self._pipe_accum,
+            "pipe_delay_state": self._pipe.to_state_dict(),
         }
 
     def from_state_dict(self, state: dict[str, Any]) -> None:
@@ -1106,19 +1125,7 @@ class R2C2RadiatorModel:
             self.internal_gain_watts = float(state["internal_gain_watts"])
         if "weather_k_multiplier" in state:
             self.weather_k_multiplier = max(0.0, float(state["weather_k_multiplier"]))
-        pipe_queue = state.get("pipe_queue")
-        if isinstance(pipe_queue, list):
-            cleaned = [float(v) for v in pipe_queue]
-            if self.pipe_delay > 0:
-                target_len = self._pipe_queue_size
-                cleaned = cleaned[-target_len:]
-                if len(cleaned) < target_len:
-                    cleaned = ([0.0] * (target_len - len(cleaned))) + cleaned
-                self._pipe_queue = deque(cleaned)
-            else:
-                self._pipe_queue = deque()
-        if "pipe_accum" in state:
-            self._pipe_accum = max(0.0, float(state["pipe_accum"]))
+        self._pipe.restore(state, self.valve_fraction)
 
     # ------------------------------------------------------------------
     # Integration
@@ -1133,25 +1140,11 @@ class R2C2RadiatorModel:
         tau_rad = self.c_radiator / max(0.001, self.flow_rate_max * C_WATER)
         tau_air = self.c_air * self.r_fabric
         max_sub = max(0.5, min(tau_rad, tau_air) / 10.0)
-        remaining = dt
-        while remaining > 0:
-            sub = min(remaining, max_sub)
-            self._euler(sub)
-            remaining -= sub
+        self._pipe.integrate(dt, max_sub, self._euler)
         self._update_diagnostics()
-        self._push_pipe_queue(dt)
 
     def _euler(self, dt: float) -> None:
-        # --- Delayed valve position ---
-        if self.pipe_delay > 0:
-            effective_valve = self._pipe_queue[0] if self._pipe_queue else 0.0
-        else:
-            effective_valve = self.valve_fraction
-
-        # --- Radiator heat input from boiler ---
-        effective_flow = _valve_flow(effective_valve, self.valve_characteristic, self.valve_curve)
-        delta_flow = self.flow_temperature - self.t_rad
-        q_in = effective_flow * self.flow_rate_max * C_WATER * delta_flow
+        q_in = self.current_water_heat_input
 
         # --- Radiator heat output split (BS EN 442 / ISO 11855) ---
         # Q_out total follows the power law referenced to air temperature.
@@ -1208,17 +1201,6 @@ class R2C2RadiatorModel:
         self.solar_gain_watts       = q_solar_total
         self.fabric_heat_flux       = q_fab_to_air
 
-    def _push_pipe_queue(self, dt: float) -> None:
-        """Advance the pipe delay queue by dt seconds of simulated time."""
-        if self.pipe_delay <= 0:
-            return
-        self._pipe_accum += dt
-        while self._pipe_accum >= 1.0:
-            self._pipe_accum -= 1.0
-            self._pipe_queue.append(self.valve_fraction)
-            if len(self._pipe_queue) > self._pipe_queue_size:
-                self._pipe_queue.popleft()
-
     def _update_diagnostics(self) -> None:
         q_inf = (self.t_air - self.external_temperature) * (self.weather_k_multiplier / self.r_inf)
         q_solar_air = self.solar_gain_watts * (1.0 - self.SOLAR_FABRIC_FRACTION)
@@ -1270,7 +1252,7 @@ class R2C2RadiatorModel:
         return {
             "radiator_temperature":      round(self.t_rad, 2),
             "fabric_temperature":        round(self.t_fabric, 2),
-            "q_in_watts":                round(self.q_in_watts, 1),
+            "q_in_watts":                round(self.current_water_heat_input, 1),
             "q_out_watts":               round(self.q_out_watts, 1),
             "q_conv_watts":              round(self.q_conv_watts, 1),
             "q_rad_to_fabric_watts":     round(self.q_rad_watts, 1),

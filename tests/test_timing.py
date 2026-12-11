@@ -1,8 +1,8 @@
 """Coordinator timing regressions, runnable without a Home Assistant install.
 
-Load the real coordinator class through AST extraction to omit HA-only imports
-and service registration. Only clock, persistence, and profiles are stubbed;
-control, integration, publication, and thermal-model code run unchanged.
+Load the coordinator and radiator sensor classes through AST extraction to omit
+HA-only imports and service registration. Control, integration, publication,
+sensor values, and thermal-model code run unchanged.
 """
 
 from __future__ import annotations
@@ -54,6 +54,29 @@ def load_coordinator(clock):
     )
     exec(compile(ast.fix_missing_locations(module), str(ROOT / "__init__.py"), "exec"), namespace)
     return namespace["HeatingSimulator"]
+
+
+def load_radiator_sensors(sim):
+    names = ("FlowTemperatureSensor", "ReturnTemperatureSensor", "RadiatorQInSensor")
+    source = ast.parse((ROOT / "sensor.py").read_text())
+    module = ast.Module(
+        body=[node for node in source.body if isinstance(node, ast.ClassDef) and node.name in names],
+        type_ignores=[],
+    )
+
+    class SensorBase:
+        def __init__(self, sim, entry):
+            self._sim = sim
+
+    namespace = dict(
+        _Base=SensorBase,
+        SensorDeviceClass=SimpleNamespace(TEMPERATURE="temperature", POWER="power"),
+        SensorStateClass=SimpleNamespace(MEASUREMENT="measurement"),
+        UnitOfTemperature=SimpleNamespace(CELSIUS="°C"),
+        UnitOfPower=SimpleNamespace(WATT="W"),
+    )
+    exec(compile(module, str(ROOT / "sensor.py"), "exec"), namespace)
+    return tuple(namespace[name](sim, sim.entry) for name in names)
 
 
 class CoordinatorModelFactoryTests(unittest.TestCase):
@@ -317,6 +340,41 @@ class RadiatorCompensationTimingTests(unittest.TestCase):
         asyncio.run(sim._async_compensation_tick(None))
         self.assertEqual(applied, [35.0, 40.0, 45.0])
         self.assertEqual(sim._last_update_time, 34.0)
+
+    def test_water_sensors_agree_when_supply_changes_at_publication(self):
+        for model_type in ("radiator", "r2c2_radiator"):
+            for compensation_first in (False, True):
+                with self.subTest(model_type=model_type, compensation_first=compensation_first):
+                    sim, clock = self.make_simulator(
+                        "weather",
+                        outdoor_profile=lambda t: -20.0 if t < 30.0 else 20.0,
+                        model_type=model_type,
+                    )
+                    asyncio.run(sim.async_start())
+                    self.assertEqual(sim.model.flow_temperature, 70.0)
+                    clock.now = 29.0
+                    sim.set_linear_power(100.0)
+                    sim.model.restore_radiator_temp(57.0)
+                    sensors = load_radiator_sensors(sim)
+                    published = []
+                    sim.register_listener(
+                        lambda: published.append(tuple(sensor.native_value for sensor in sensors))
+                    )
+
+                    clock.now = 30.0
+                    if compensation_first:
+                        asyncio.run(sim._async_compensation_tick(None))
+                    asyncio.run(sim._async_tick(None))
+
+                    [(supply, outlet, water_heat)] = published
+                    self.assertEqual(supply, 30.0)
+                    self.assertGreater(outlet, supply)
+                    self.assertGreater(sim.model.q_in_watts, 0.0)
+                    expected = sim.model.flow_rate_max * THERMAL_MODELS["C_WATER"] * (
+                        supply - sim.model.return_temperature
+                    )
+                    self.assertEqual(water_heat, round(expected, 1))
+                    self.assertEqual(sim.model.extra_state["q_in_watts"], water_heat)
 
     def test_load_target_on_boundary_applies_at_following_sample(self):
         sim, clock = self.make_simulator("load")

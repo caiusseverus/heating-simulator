@@ -431,7 +431,7 @@ Room thermal mass (J/°C) for the Wet Radiator model. Same meaning as `thermal_m
 
 ### `pipe_delay_seconds`
 
-Dead time (seconds) from a valve position change to when hot water actually arrives at the radiator. Modelled as a 1-second-resolution FIFO queue.
+Dead time (seconds) from a valve position change to when flow changes at the radiator. Each valve command takes effect after that delay in simulated time, even when a simulation step spans the arrival time.
 
 **Default:** 0 (no delay).
 
