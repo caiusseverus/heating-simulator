@@ -7,6 +7,7 @@ Setup flow  (2 steps):
 Options flow (menu-driven, all sections re-editable):
   Menu → general        — control mode, temperatures, update interval
        → thermal_model  — model-specific physics (same schemas as setup step 2)
+       → compensation   — automatic supply temperature for radiator models
        → disturbances   — occupancy, external temperature profile, wind, rain
        → sensor         — sensor noise/bias/lag/quantisation/Zigbee reporting
 """
@@ -20,6 +21,7 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 
+from .compensation import CompensationConfigError, FlowCompensation
 from .const import (
     DOMAIN,
     CONF_MODEL_TYPE,
@@ -28,6 +30,19 @@ from .const import (
     CONF_EXTERNAL_TEMP,
     CONF_EXTERNAL_TEMP_FIXED,
     CONF_UPDATE_INTERVAL,
+    COMPENSATION_MODES,
+    CONF_COMPENSATION_MODE,
+    CONF_COMPENSATION_MIN_FLOW_TEMP,
+    CONF_COMPENSATION_MAX_FLOW_TEMP,
+    CONF_WEATHER_COEFFICIENT,
+    CONF_LOAD_BASE_TEMP,
+    CONF_LOAD_COEFFICIENT,
+    DEFAULT_COMPENSATION_MODE,
+    DEFAULT_COMPENSATION_MIN_FLOW_TEMP,
+    DEFAULT_COMPENSATION_MAX_FLOW_TEMP,
+    DEFAULT_WEATHER_COEFFICIENT,
+    DEFAULT_LOAD_BASE_TEMP,
+    DEFAULT_LOAD_COEFFICIENT,
     # simple
     CONF_HEATER_POWER,
     CONF_HEAT_LOSS_COEFF,
@@ -642,6 +657,27 @@ def _disturbances_options_schema(cfg: dict) -> vol.Schema:
     })
 
 
+def _compensation_options_schema(cfg: dict) -> vol.Schema:
+    """Radiator supply-temperature controller settings."""
+    number_defaults = {
+        CONF_WEATHER_COEFFICIENT: DEFAULT_WEATHER_COEFFICIENT,
+        CONF_LOAD_COEFFICIENT: DEFAULT_LOAD_COEFFICIENT,
+        CONF_LOAD_BASE_TEMP: DEFAULT_LOAD_BASE_TEMP,
+        CONF_COMPENSATION_MIN_FLOW_TEMP: DEFAULT_COMPENSATION_MIN_FLOW_TEMP,
+        CONF_COMPENSATION_MAX_FLOW_TEMP: DEFAULT_COMPENSATION_MAX_FLOW_TEMP,
+    }
+    return vol.Schema({
+        vol.Required(
+            CONF_COMPENSATION_MODE,
+            default=_g(cfg, CONF_COMPENSATION_MODE, DEFAULT_COMPENSATION_MODE),
+        ): vol.In(COMPENSATION_MODES),
+        **{
+            vol.Required(key, default=_g(cfg, key, default)): vol.Coerce(float)
+            for key, default in number_defaults.items()
+        },
+    })
+
+
 def _thermal_model_schema_for_cfg(cfg: dict) -> vol.Schema:
     """Return the correct model schema pre-populated from cfg."""
     model_type = cfg.get(CONF_MODEL_TYPE, MODEL_SIMPLE)
@@ -738,19 +774,7 @@ class HeatingSimulatorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 # ---------------------------------------------------------------------------
 
 class HeatingSimulatorOptionsFlow(config_entries.OptionsFlow):
-    """
-    Menu-based options flow with four sub-pages:
-
-      General        — control mode, external temperature source, update interval
-      Thermal Model  — model-specific physics parameters (calibration included)
-      Disturbances   — occupancy, external temperature profile, wind, rain
-      Sensor         — sensor noise, bias, quantisation, lag, Zigbee reporting
-
-    All accumulated changes are written atomically when the user saves any
-    sub-page and returns to the menu (or explicitly finishes).  Each sub-page
-    save merges its changes into _pending and commits immediately so the user
-    can edit one section at a time without losing earlier changes.
-    """
+    """Save each options page independently while preserving other settings."""
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         super().__init__()
@@ -763,9 +787,12 @@ class HeatingSimulatorOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_init(self, user_input=None) -> FlowResult:
         """Entry point: show the options menu."""
+        menu_options = ["general", "thermal_model"]
+        if self._cfg.get(CONF_MODEL_TYPE) in (MODEL_RADIATOR, MODEL_R2C2_RADIATOR):
+            menu_options.append("compensation")
         return self.async_show_menu(
             step_id="init",
-            menu_options=["general", "thermal_model", "disturbances", "sensor"],
+            menu_options=[*menu_options, "disturbances", "sensor"],
         )
 
     # -- General settings --------------------------------------------------
@@ -838,6 +865,29 @@ class HeatingSimulatorOptionsFlow(config_entries.OptionsFlow):
             schema = self.add_suggested_values_to_schema(schema, suggested_values)
         return self.async_show_form(
             step_id="thermal_model",
+            data_schema=schema,
+            errors=errors,
+        )
+
+    # -- Radiator compensation --------------------------------------------
+
+    async def async_step_compensation(self, user_input=None) -> FlowResult:
+        """Configure automatic radiator supply temperature."""
+        cfg = self._cfg
+        if cfg.get(CONF_MODEL_TYPE) not in (MODEL_RADIATOR, MODEL_R2C2_RADIATOR):
+            return self.async_abort(reason="compensation_unavailable")
+        errors: dict[str, str] = {}
+        schema = _compensation_options_schema(cfg)
+        if user_input is not None:
+            try:
+                FlowCompensation.from_config({**cfg, **user_input})
+            except CompensationConfigError as exc:
+                errors[exc.field] = exc.code
+                schema = self.add_suggested_values_to_schema(schema, user_input)
+            else:
+                return self._save_and_return(user_input)
+        return self.async_show_form(
+            step_id="compensation",
             data_schema=schema,
             errors=errors,
         )

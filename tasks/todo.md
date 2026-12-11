@@ -103,3 +103,33 @@ the simulator's estimated return-temperature diagnostic. All 18 local tests
 pass. Setup and options handling passed a local smoke check using Voluptuous
 schemas and Home Assistant's schema suggestion helper.
 A running Home Assistant instance was unavailable for the UI and reload smoke test.
+
+# Water temperature modulation follow-up
+
+- [x] Trace manual and entity-driven flow inputs, outdoor inputs, and radiator heat transfer on current dev.
+- [x] Check the proposed weather, load, and combined laws against the current models.
+- [x] Record design choices, controller interactions, and verification limits.
+
+## Water temperature modulation review
+
+- Both radiator models accept configured flow temperature, a numeric Home Assistant entity, or the live override. Outdoor temperature and wind/rain inputs do not calculate supply temperature. An external automation can already drive the numeric input.
+- The existing compensation proposal remains applicable. Use a two-point outdoor curve, proportional room-error trim, and flow limits. Give the automatic controller sole ownership of supply while active and keep valve control independent.
+- A model-only demonstration at 5 °C outdoors, 20 °C room target, 0.015 kg/s and full valve opening reached 14.49 °C in R2C2 + Radiator at 45 °C weather-only supply. Combining that same baseline with a gain of 10 °C flow per °C error reached 18.54 °C with 59.63 °C supply. These example settings illustrate the need to size the baseline for heat loss and emitter capacity and the offset proportional control can leave.
+- All 18 tests passed. The example applied the proposed equations directly to the models at 10-second intervals. No integration runtime code was changed.
+
+- Confirmed the three proposed automatic modes. Weather uses a built-in radiator curve and adjustable slope coefficient. Load uses a holding baseline and adjustable room-error coefficient. Combined applies the same room-error correction to the weather baseline. Updated the compensation proposal with formulas and example outputs.
+
+# Implement radiator water temperature compensation
+
+Plan checked against the three selected modes and both radiator model entry points.
+
+- [x] Implement and validate pure weather, load, and combined control laws.
+- [x] Integrate shared coordinator control, periodic sampling, startup, reset, and manual ownership.
+- [x] Add radiator-only options, a live room target, supply diagnostics, and documentation.
+- [x] Verify formula, timing, snapshot, and disabled-mode behavior. Record Home Assistant verification limits.
+
+## Implementation review
+
+- Weather, Load and Combined are opt-in for both radiator models. The coordinator samples on a fixed 10-second grid, preserves manual supply separately, and restores the live room target.
+- Checks covered both models with closed and open valves, catch-up over multiple sample points, target changes at a boundary, reset, snapshots, and re-enabling the manual input. All 28 tests passed.
+- Local options checks exercised the schemas and handlers. A live Home Assistant UI and reload smoke test remains pending.

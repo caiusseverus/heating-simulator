@@ -54,6 +54,38 @@ CONF_VALVE_CURVE = "valve_curve"  # optional position:flow percentage table
 VALVE_CHAR_LINEAR = "linear"
 VALVE_CHAR_QUICK_OPENING = "quick_opening"
 
+# Flow temperature compensation
+CONF_COMPENSATION_MODE = "compensation_mode"
+CONF_WEATHER_COEFFICIENT = "weather_coefficient"
+CONF_LOAD_COEFFICIENT = "load_coefficient"
+CONF_LOAD_BASE_TEMP = "load_base_temperature"
+CONF_COMPENSATION_MIN_FLOW_TEMP = "compensation_min_flow_temperature"
+CONF_COMPENSATION_MAX_FLOW_TEMP = "compensation_max_flow_temperature"
+
+COMPENSATION_DISABLED = "disabled"
+COMPENSATION_WEATHER = "weather"
+COMPENSATION_LOAD = "load"
+COMPENSATION_COMBINED = "combined"
+COMPENSATION_MODES = (
+    COMPENSATION_DISABLED,
+    COMPENSATION_WEATHER,
+    COMPENSATION_LOAD,
+    COMPENSATION_COMBINED,
+)
+
+DEFAULT_COMPENSATION_MODE = COMPENSATION_DISABLED
+DEFAULT_WEATHER_COEFFICIENT = 1.4
+DEFAULT_LOAD_COEFFICIENT = 8.0
+DEFAULT_LOAD_BASE_TEMP = 40.0
+DEFAULT_TARGET_ROOM_TEMP = 20.0
+DEFAULT_COMPENSATION_MIN_FLOW_TEMP = 25.0
+DEFAULT_COMPENSATION_MAX_FLOW_TEMP = 70.0
+DEFAULT_COMPENSATION_INTERVAL = 10
+MIN_TARGET_ROOM_TEMP = 5.0
+MAX_TARGET_ROOM_TEMP = 35.0
+MIN_COMPENSATION_FLOW_TEMP = 20.0
+MAX_COMPENSATION_FLOW_TEMP = 90.0
+
 # ---------------------------------------------------------------------------
 # Config keys — Behavioural calibration (optional, overrides physical params)
 # ---------------------------------------------------------------------------

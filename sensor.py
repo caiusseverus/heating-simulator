@@ -77,6 +77,9 @@ async def async_setup_entry(
         # Simple model: steady-state temp is meaningful
         entities.append(SteadyStateTempSensor(simulator, entry))
 
+    if simulator.model_type in (MODEL_RADIATOR, MODEL_R2C2_RADIATOR):
+        entities.append(FlowTemperatureSensor(simulator, entry))
+
     async_add_entities(entities)
 
 
@@ -602,6 +605,41 @@ class TotalHeatLossSensor(_Base):
 # ---------------------------------------------------------------------------
 # Wet radiator model sensors
 # ---------------------------------------------------------------------------
+
+class FlowTemperatureSensor(_Base):
+    """Applied radiator supply temperature and automatic controller diagnostics."""
+
+    _attr_name = "Applied Flow Temperature"
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_icon = "mdi:water-thermometer"
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, sim, entry):
+        super().__init__(sim, entry)
+        self._attr_unique_id = f"{entry.entry_id}_flow_temperature"
+
+    @property
+    def native_value(self) -> float:
+        return self._sim.model.flow_temperature
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | float | bool | None]:
+        compensation = self._sim.compensation
+        assert compensation is not None
+        attributes: dict[str, str | float | bool | None] = {"mode": compensation.mode}
+        result = self._sim.compensation_result
+        if result is not None:
+            attributes.update(
+                base_temperature=result.base_temperature,
+                room_error=result.room_error,
+                load_adjustment=result.load_adjustment,
+                raw_temperature=result.raw_temperature,
+                limited=result.limited,
+            )
+        return attributes
+
 
 class RadiatorTemperatureSensor(_Base, RestoreSensor):
     """

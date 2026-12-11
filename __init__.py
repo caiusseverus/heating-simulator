@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from datetime import timedelta
 from typing import Any
@@ -122,6 +123,7 @@ from .thermal_model import (
     parse_valve_curve,
 )
 from .disturbances import ExternalTempProfile, OccupancyProfile, WeatherProfile
+from .compensation import CompensationResult, FlowCompensation
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -329,6 +331,15 @@ class HeatingSimulator:
         initial_ext = float(config.get(CONF_EXTERNAL_TEMP_FIXED, DEFAULT_EXTERNAL_TEMP_FIXED))
 
         self.model = self._build_model(config, initial_temp, initial_ext)
+        self.compensation = (
+            FlowCompensation.from_config(config)
+            if self.model_type in (MODEL_RADIATOR, MODEL_R2C2_RADIATOR)
+            else None
+        )
+        self.compensation_result: CompensationResult | None = None
+        self._manual_flow_temperature = getattr(self.model, "flow_temperature", None)
+        self._next_compensation_time: float | None = None
+        self._unsub_compensation = None
 
         self._pwm_on: bool = False
         self._listeners: list = []
@@ -492,6 +503,13 @@ class HeatingSimulator:
 
         try:
             self.model.from_state_dict(model_state)
+            if self.compensation is not None:
+                self._manual_flow_temperature = self.model.flow_temperature
+                if "room_target_temperature" in sim_state:
+                    try:
+                        self.compensation.set_target_room_temperature(float(sim_state["room_target_temperature"]))
+                    except (TypeError, ValueError):
+                        _LOGGER.warning("Ignoring invalid stored room target for %s", self.entry.entry_id)
             if "pwm_on" in sim_state:
                 self._pwm_on = bool(sim_state["pwm_on"])
             if "sim_time_s" in sim_state:
@@ -519,6 +537,14 @@ class HeatingSimulator:
         )
         self._sync_bound_entity_states()
         self._last_update_time = time.monotonic()
+        if self.compensation_enabled:
+            self._update_compensated_flow()
+            self._next_compensation_time = self._last_update_time + self.compensation.interval
+            self._unsub_compensation = async_track_time_interval(
+                self.hass,
+                self._async_compensation_tick,
+                timedelta(seconds=self.compensation.interval),
+            )
         self._unsub_interval = async_track_time_interval(
             self.hass,
             self._async_tick,
@@ -571,6 +597,8 @@ class HeatingSimulator:
         elif t_room is not None and hasattr(self.model, "restore_radiator_temp"):
             self.model.restore_radiator_temp(float(t_room))
 
+        if self.compensation_enabled:
+            self._update_compensated_flow()
         self._notify_listeners()
         self._schedule_state_save()
 
@@ -581,6 +609,8 @@ class HeatingSimulator:
         self.hass.async_create_task(self.async_save_persisted_state())
         if self._unsub_interval:
             self._unsub_interval()
+        if self._unsub_compensation:
+            self._unsub_compensation()
         if self._unsub_ext_temp:
             self._unsub_ext_temp()
         if self._unsub_solar:
@@ -606,7 +636,7 @@ class HeatingSimulator:
 
     def _subscribe_flow_temp(self) -> None:
         entity_id = self.config.get(CONF_FLOW_TEMP_ENTITY, "")
-        if entity_id and hasattr(self.model, "set_flow_temperature"):
+        if entity_id and self.compensation is not None and not self.compensation_enabled:
             self._unsub_flow_temp = async_track_state_change_event(
                 self.hass, [entity_id], self._async_flow_temp_changed
             )
@@ -620,16 +650,27 @@ class HeatingSimulator:
         self._notify_listeners()
         self._schedule_state_save()
 
+    async def _async_compensation_tick(self, _now) -> None:
+        """Run due controller samples even when no sensor publication is due."""
+        self._advance_to()
+
     def _advance_to(self, now: float | None = None) -> None:
         """Integrate elapsed time with the inputs that held before this event."""
         if self._last_update_time is None:
             return  # Startup/restoration or stopped; never simulate offline time.
         if now is None:
             now = time.monotonic()
+        while self._next_compensation_time is not None and self._next_compensation_time <= now:
+            boundary = self._next_compensation_time
+            self._integrate_to(boundary)
+            self._update_compensated_flow()
+            self._next_compensation_time = boundary + self.compensation.interval
+        self._integrate_to(now)
+
+    def _integrate_to(self, now: float) -> None:
         dt = now - self._last_update_time
         if dt <= 0.0:
             return
-
         # F-11: external temperature profile
         if self._ext_temp_profile.enabled:
             t_ext = self._ext_temp_profile.temperature_at(self._sim_time_s)
@@ -656,6 +697,8 @@ class HeatingSimulator:
         entity_id = getattr(new_state, "entity_id", "<unknown>")
         try:
             value = float(new_state.state)
+            if not math.isfinite(value):
+                return
             self._advance_to()
             setter(value)
             self._schedule_state_save()
@@ -686,11 +729,52 @@ class HeatingSimulator:
 
     @callback
     def _async_flow_temp_changed(self, event) -> None:
-        self._apply_state_event_update(
-            event,
-            self.model.set_flow_temperature,
-            "flow temperature",
-        )
+        if not self.compensation_enabled:
+            self._apply_state_event_update(
+                event,
+                self._apply_manual_flow_temperature,
+                "flow temperature",
+            )
+
+    @property
+    def compensation_enabled(self) -> bool:
+        return self.compensation is not None and self.compensation.enabled
+
+    @property
+    def room_target_temperature(self) -> float:
+        return self.compensation.target_room_temperature
+
+    def set_room_target_temperature(self, value: float) -> None:
+        self._advance_to()
+        self.compensation.set_target_room_temperature(value)
+        self._notify_control_listeners()
+        self._schedule_state_save()
+
+    def set_manual_flow_temperature(self, value: float) -> None:
+        if self.compensation_enabled:
+            return
+        self._advance_to()
+        self._apply_manual_flow_temperature(value)
+        self._notify_control_listeners()
+        self._schedule_state_save()
+
+    def _apply_manual_flow_temperature(self, value: float) -> None:
+        self.model.set_flow_temperature(value)
+        self._manual_flow_temperature = value
+
+    def _update_compensated_flow(self) -> None:
+        outdoor = self.model.external_temperature
+        if self._ext_temp_profile.enabled:
+            outdoor = self._ext_temp_profile.temperature_at(self._sim_time_s)
+        try:
+            result = self.compensation.calculate(outdoor, self.model.temperature)
+        except ValueError:
+            _LOGGER.debug("Ignoring invalid flow compensation inputs for %s", self.entry.entry_id)
+            return
+        if result is None:
+            return
+        self.model.set_flow_temperature(result.flow_temperature)
+        self.compensation_result = result
 
     # ------------------------------------------------------------------
     # Weather control (live update without reload)
@@ -776,7 +860,7 @@ class HeatingSimulator:
         self._storage.async_delay_save(self._snapshot, _SAVE_DELAY_SECONDS)
 
     def _snapshot(self) -> dict[str, Any]:
-        return {
+        snapshot = {
             "version": _STORAGE_VERSION,
             "saved_at": dt_util.utcnow().isoformat(),
             "model_type": self.model_type,
@@ -788,6 +872,12 @@ class HeatingSimulator:
                 "rain_intensity_fraction": self._weather_profile.rain_intensity_fraction,
             },
         }
+        if self.compensation is not None:
+            snapshot["sim"]["room_target_temperature"] = self.room_target_temperature
+        if self.compensation_enabled:
+            # Derived automatic output must not become the restored manual input.
+            snapshot["model"]["flow_temperature"] = self._manual_flow_temperature
+        return snapshot
 
     def _sync_bound_entity_states(self) -> None:
         """Apply the current state of bound HA input entities on startup."""
@@ -800,10 +890,10 @@ class HeatingSimulator:
                 self.config.get(CONF_SOLAR_ENTITY, ""),
                 self.model.set_solar_irradiance,
             )
-        if hasattr(self.model, "set_flow_temperature"):
+        if self.compensation is not None and not self.compensation_enabled:
             self._apply_bound_state(
                 self.config.get(CONF_FLOW_TEMP_ENTITY, ""),
-                self.model.set_flow_temperature,
+                self._apply_manual_flow_temperature,
             )
 
     def _apply_bound_state(self, entity_id: str, setter) -> None:
@@ -813,7 +903,9 @@ class HeatingSimulator:
         if state is None or state.state in ("unknown", "unavailable"):
             return
         try:
-            setter(float(state.state))
+            value = float(state.state)
+            if math.isfinite(value):
+                setter(value)
         except (TypeError, ValueError):
             _LOGGER.debug("Ignoring non-numeric startup state from %s", entity_id)
 

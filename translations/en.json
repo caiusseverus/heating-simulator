@@ -119,6 +119,7 @@
         "menu_options": {
           "general": "General settings",
           "thermal_model": "Thermal model parameters",
+          "compensation": "Flow temperature compensation",
           "disturbances": "Disturbances",
           "sensor": "Sensor degradation"
         }
@@ -148,6 +149,25 @@
         "data_description": {
           "flow_rate_max_kg_s": "Water mass flow at 100% valve opening. A 1.25 kW radiator with a 20 K design supply–return drop needs about 0.015 kg/s.",
           "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic."
+        }
+      },
+      "compensation": {
+        "title": "Flow Temperature Compensation",
+        "description": "Set the radiator supply temperature from outdoor temperature (Weather), room temperature error (Load), or both (Combined). With compensation disabled, the configured supply temperature, bound entity, and manual override are available.",
+        "data": {
+          "compensation_mode": "Compensation mode",
+          "weather_coefficient": "Weather coefficient (°C/°C)",
+          "load_coefficient": "Load coefficient (°C/°C)",
+          "load_base_temperature": "Holding flow temperature (°C)",
+          "compensation_min_flow_temperature": "Minimum flow temperature (°C)",
+          "compensation_max_flow_temperature": "Maximum flow temperature (°C)"
+        },
+        "data_description": {
+          "weather_coefficient": "Used in Weather and Combined. A higher value raises the flow temperature more as outdoor temperature falls.",
+          "load_coefficient": "Used in Load and Combined. A higher value responds more strongly to the difference between the room target and temperature. Set the target on the Compensation Room Target number.",
+          "load_base_temperature": "Flow temperature at the room target in Load mode. Combined uses the weather curve as its baseline.",
+          "compensation_min_flow_temperature": "The lower limit for the automatic supply temperature.",
+          "compensation_max_flow_temperature": "The upper limit for the automatic supply temperature."
         }
       },
       "disturbances": {
@@ -193,7 +213,13 @@
       }
     },
     "error": {
-      "invalid_valve_curve": "Enter comma-separated position:flow pairs from 0:0 to 100:100. Use percentages from 0 to 100, with strictly increasing positions and flow that stays the same or increases."
+      "invalid_valve_curve": "Enter comma-separated position:flow pairs from 0:0 to 100:100. Use percentages from 0 to 100, with strictly increasing positions and flow that stays the same or increases.",
+      "invalid_compensation_setting": "Enter a finite number. Coefficients must be zero or greater.",
+      "invalid_flow_temperature": "Enter a flow temperature between 20 °C and 90 °C.",
+      "invalid_flow_limits": "The maximum flow temperature must be at least the minimum."
+    },
+    "abort": {
+      "compensation_unavailable": "Flow temperature compensation is available on the radiator models."
     }
   }
 }

@@ -296,7 +296,50 @@ Boiler or heat pump flow (supply) temperature (°C). The temperature of water en
 
 ### `flow_temperature_entity`
 
-A Home Assistant entity providing live boiler flow temperature (°C). Overrides `flow_temperature` when available. Useful for testing weather-compensated systems.
+A Home Assistant entity providing live boiler flow temperature (°C). It
+updates the supply temperature when built-in compensation is disabled. An
+external automation can use this input to supply its own temperature profile.
+
+---
+
+### Flow temperature compensation
+
+Open **Configure → Flow temperature compensation** for a Wet Radiator or
+R2C2 + Radiator instance. Compensation is disabled by default. Changing the
+mode or coefficients reloads the instance.
+
+| Mode | How the supply setpoint is calculated | Settings |
+|---|---|---|
+| Disabled | Uses the fixed flow setting, bound flow-temperature entity, or manual override. | Thermal model settings and **Flow Temperature Override** |
+| Weather | `30 + weather coefficient × (20 − outdoor temperature)` | Weather coefficient |
+| Load | `holding flow temperature + load coefficient × (room target − room temperature)` | Holding flow temperature, load coefficient, room target |
+| Combined | `weather supply + load coefficient × (room target − room temperature)` | Weather coefficient, load coefficient, room target |
+
+Temperatures are in °C. The default weather coefficient is 1.4, the default
+load coefficient is 8, and the default holding flow temperature is 40 °C.
+Automatic modes limit the calculated supply to the configured minimum and
+maximum, which default to 25 °C and 70 °C. The limits and the holding flow
+temperature accept values from 20 °C to 90 °C.
+
+Weather and Combined use the simulator's outdoor temperature. This follows the
+daily temperature profile when enabled. Otherwise it comes from the bound
+outdoor entity, a live override, or the fixed outdoor temperature. Load and
+Combined use the true simulated room air temperature. Change the target live
+with **Compensation Room Target**, which starts at 20 °C and retains its value
+across reloads.
+
+At 5 °C outdoors the default weather coefficient gives 51 °C supply. If the
+room is 1 °C below target, the default load coefficient adds 8 °C in Combined,
+giving 59 °C. The correction shrinks as the room approaches target. In Load
+mode the holding temperature is the supply temperature requested at zero room
+error. If the room settles below target, raising the holding temperature
+(Load) or changing the weather coefficient (Combined) can improve the baseline.
+
+The controller samples every 10 seconds. **Applied Flow Temperature** reports
+the supply setpoint when the simulator publishes its regular sensor updates. While an
+automatic mode is active, it owns the supply temperature and the manual
+**Flow Temperature Override** and bound flow-temperature input are inactive.
+Valve control remains independent.
 
 ---
 
@@ -616,7 +659,8 @@ A synthetic diurnal (24-hour) external temperature curve. When enabled, replaces
 - UK summer day: base = 18 °C, amplitude = 6 °C (range 12–24 °C)
 - UK shoulder season: base = 10 °C, amplitude = 4 °C
 
-**Note:** When a live `external_temperature_entity` is configured, it takes priority over this profile. The profile only applies when no live entity is available.
+**Note:** When enabled, this profile supplies outdoor temperature to the
+simulation even if a live `external_temperature_entity` is configured.
 
 ---
 
