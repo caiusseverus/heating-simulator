@@ -17,7 +17,8 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SimpleThermalModel = runpy.run_path(str(ROOT / "thermal_model.py"))["SimpleThermalModel"]
+THERMAL_MODELS = runpy.run_path(str(ROOT / "thermal_model.py"))
+SimpleThermalModel = THERMAL_MODELS["SimpleThermalModel"]
 
 
 def load_coordinator(clock):
@@ -31,6 +32,8 @@ def load_coordinator(clock):
         type_ignores=[],
     )
     namespace = runpy.run_path(str(ROOT / "const.py"))
+    for name in ("WetRadiatorModel", "R2C2RadiatorModel", "parse_valve_curve"):
+        namespace[name] = THERMAL_MODELS[name]
     namespace.update(
         callback=lambda fn: fn,
         time=clock,
@@ -38,6 +41,28 @@ def load_coordinator(clock):
     )
     exec(compile(ast.fix_missing_locations(module), str(ROOT / "__init__.py"), "exec"), namespace)
     return namespace["HeatingSimulator"]
+
+
+class CoordinatorModelFactoryTests(unittest.TestCase):
+    def test_radiator_models_use_the_merged_curve_and_maximum_flow(self):
+        coordinator = load_coordinator(None)
+        simulator = coordinator.__new__(coordinator)
+        for model_type in ("radiator", "r2c2_radiator"):
+            simulator.model_type = model_type
+            config = {
+                "flow_rate_max_kg_s": 0.015,
+                "valve_characteristic": "quick_opening",
+                "valve_curve": "0:0, 7:0, 100:100",
+            }
+            for options, expected_fraction in (({}, 0.0), ({"valve_curve": ""}, 0.65)):
+                with self.subTest(model=model_type, options=options):
+                    model = simulator._build_model({**config, **options}, 20.0, 20.0)
+                    model.set_power_fraction(0.05)
+                    model.step(1.0)
+                    self.assertAlmostEqual(
+                        model.q_in_watts,
+                        expected_fraction * 0.015 * THERMAL_MODELS["C_WATER"] * (70.0 - 20.0),
+                    )
 
 
 class CoordinatorTimingTests(unittest.TestCase):

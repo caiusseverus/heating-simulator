@@ -109,6 +109,27 @@ _QUICK_OPENING_CURVE: tuple[tuple[float, float], ...] = (
 )
 
 
+def parse_valve_curve(text: str) -> tuple[tuple[float, float], ...] | None:
+    """Validate percentage pairs and convert them to fractional points."""
+    if not text.strip():
+        return None
+
+    points = []
+    previous_position, previous_flow = -1.0, 0.0
+    for pair in text.split(","):
+        position, flow = (float(value) for value in pair.split(":"))
+        if not (previous_position < position <= 100.0 and 0.0 <= position):
+            raise ValueError("Valve positions must increase within 0–100%")
+        if not previous_flow <= flow <= 100.0:
+            raise ValueError("Valve flow must be nondecreasing within 0–100%")
+        points.append((position / 100.0, flow / 100.0))
+        previous_position, previous_flow = position, flow
+
+    if points[0] != (0.0, 0.0) or points[-1] != (1.0, 1.0):
+        raise ValueError("Valve curve must start at 0:0 and end at 100:100")
+    return tuple(points)
+
+
 def _interp1d(x: float, curve: tuple[tuple[float, float], ...]) -> float:
     """Piecewise-linear interpolation through a sorted (x, y) table."""
     if x <= curve[0][0]:
@@ -123,7 +144,11 @@ def _interp1d(x: float, curve: tuple[tuple[float, float], ...]) -> float:
     return curve[-1][1]
 
 
-def _valve_flow(position: float, characteristic: str) -> float:
+def _valve_flow(
+    position: float,
+    characteristic: str,
+    valve_curve: tuple[tuple[float, float], ...] | None = None,
+) -> float:
     """Map valve position (0–1) to actual flow fraction (0–1).
 
     Parameters
@@ -134,9 +159,13 @@ def _valve_flow(position: float, characteristic: str) -> float:
         ``"linear"``        — flow proportional to position
         ``"quick_opening"`` — piecewise-linear curve modelling typical TRV
                               crack-open behaviour (see _QUICK_OPENING_CURVE)
+    valve_curve:
+        Normalized position and flow pairs that override the preset when supplied.
     """
     if position <= 0.0:
         return 0.0
+    if valve_curve is not None:
+        return _interp1d(position, valve_curve)
     if characteristic == "quick_opening":
         return _interp1d(position, _QUICK_OPENING_CURVE)
     return position  # linear
@@ -566,13 +595,15 @@ class WetRadiatorModel:
     radiator_exponent : float
         BS EN 442 exponent n. Typically 1.3 for panel rads.
     flow_rate_max : float
-        Maximum water mass flow rate (kg/s). Typical: 0.03–0.1 kg/s.
+        Water mass flow at full valve opening (kg/s).
     heat_loss_coeff : float
         Room K-value (W/°C).
     c_room : float
         Room thermal mass (J/°C).
     pipe_delay : float
         Dead time from valve change to hot water arriving (s).
+    valve_curve : tuple or None
+        Optional normalized position-to-flow table from parse_valve_curve.
     """
 
     def __init__(
@@ -588,6 +619,8 @@ class WetRadiatorModel:
         valve_characteristic: str = "linear",
         initial_temp: float = 18.0,
         initial_external_temp: float = 5.0,
+        *,
+        valve_curve: tuple[tuple[float, float], ...] | None = None,
     ):
         self.flow_temperature = flow_temperature
         self.c_radiator = c_radiator
@@ -598,6 +631,7 @@ class WetRadiatorModel:
         self.c_room = c_room
         self.pipe_delay = pipe_delay
         self.valve_characteristic = valve_characteristic
+        self.valve_curve = valve_curve
 
         # State
         self.t_rad: float = initial_temp    # radiator starts cold (= room temp)
@@ -756,7 +790,7 @@ class WetRadiatorModel:
         # --- Heat input to radiator from boiler ---
         # Water carries (T_flow - T_rad) * m_dot * C_water watts into radiator
         # If T_rad >= T_flow no heat flows in (physically cannot overheat)
-        effective_flow = _valve_flow(effective_valve, self.valve_characteristic)
+        effective_flow = _valve_flow(effective_valve, self.valve_characteristic, self.valve_curve)
         delta_flow = max(0.0, self.flow_temperature - self.t_rad)
         q_in = effective_flow * self.flow_rate_max * C_WATER * delta_flow
 
@@ -934,6 +968,8 @@ class R2C2RadiatorModel:
         initial_temp: float = 18.0,
         initial_external_temp: float = 5.0,
         initial_solar: float = 0.0,
+        *,
+        valve_curve: tuple[tuple[float, float], ...] | None = None,
     ):
         # Radiator parameters
         self.flow_temperature = flow_temperature
@@ -944,6 +980,7 @@ class R2C2RadiatorModel:
         self.flow_rate_max = flow_rate_max
         self.pipe_delay = pipe_delay
         self.valve_characteristic = valve_characteristic
+        self.valve_curve = valve_curve
 
         # Room parameters
         self.c_air = c_air
@@ -1122,7 +1159,7 @@ class R2C2RadiatorModel:
             effective_valve = self.valve_fraction
 
         # --- Radiator heat input from boiler ---
-        effective_flow = _valve_flow(effective_valve, self.valve_characteristic)
+        effective_flow = _valve_flow(effective_valve, self.valve_characteristic, self.valve_curve)
         delta_flow = max(0.0, self.flow_temperature - self.t_rad)
         q_in = effective_flow * self.flow_rate_max * C_WATER * delta_flow
 

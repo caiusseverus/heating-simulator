@@ -355,13 +355,16 @@ BS EN 442 heat emission exponent n.
 
 ### `flow_rate_max_kg_s`
 
-Maximum water mass flow rate through the radiator at full valve opening (kg/s).
+Set **Maximum water flow rate (kg/s)** during setup or under **Configure** for
+either radiator model. This is the mass flow at full valve opening. The range
+is 0.001–1.0 kg/s, and the default is 0.05 kg/s (approximately 3 L/min).
 
-**Default:** 0.05 kg/s (≈3 L/min).
-
-**Typical values:**
-- Small TRV radiator, 15 mm pipe: 0.03–0.06 kg/s
-- Medium domestic radiator, 22 mm pipe: 0.05–0.10 kg/s
+To estimate the full-open flow, divide the target radiator output in watts by
+the product of water's specific heat (approximately 4,180 J/kg·K) and the
+design supply–return temperature drop in kelvins. At a 20 K design drop,
+1–1.5 kW requires approximately 0.012–0.018 kg/s. Use the design temperature
+drop in this calculation. The simulator's estimated return-temperature sensor
+is a separate model diagnostic.
 
 **Effect:** A higher flow rate charges the radiator faster (faster initial heating) and supports higher maximum heat output. Reducing this simulates a partially restricted or small-bore pipe.
 
@@ -404,7 +407,28 @@ The relationship between valve position and water flow rate.
 
 **Default:** `linear`.
 
-**When to use `quick_opening`:** Select this when you want to simulate a real thermostatic radiator valve (TRV). Actual TRVs are quick-opening types: the valve seat is nearly sealed at small openings and then cracks open suddenly. This means a controller using small valve modulation steps near the closed end achieves much larger flow changes than a linear model would predict, and partial valve positions do not give proportional heat output. Use `linear` for simpler proportional control testing or when modelling a motorised modulating valve.
+Use `quick_opening` to test a controller against a steep increase in flow near
+the valve seat. Use `linear` for a proportional position-to-flow response or
+configure a custom curve for a specific valve.
+
+### `valve_curve`
+
+The optional **Custom valve flow curve** field is available during setup and
+under **Configure** for both radiator models. A custom curve overrides the
+selected preset. Clear the field to use the preset again.
+
+Enter comma-separated `position:flow` pairs. Both numbers are percentages from
+0 to 100. Decimal values and surrounding spaces are accepted. Start at
+`0:0` and end at `100:100`. Positions must increase strictly and flow may
+increase or stay flat. The simulator interpolates linearly between points.
+
+```text
+0:0, 7:0, 10:15, 15:50, 25:80, 100:100
+```
+
+This example gives zero water flow through 7% opening. At 15% opening it
+gives 50% of maximum flow, or 0.0075 kg/s when the maximum is 0.015 kg/s.
+A warm radiator can continue releasing stored heat after flow stops.
 
 ---
 

@@ -62,6 +62,7 @@
           "flow_rate_max_kg_s": "Maximum water flow rate (kg/s)",
           "pipe_delay_seconds": "Pipe dead-time (seconds)",
           "valve_characteristic": "Valve flow characteristic",
+          "valve_curve": "Custom valve flow curve (optional)",
           "heat_loss_coefficient_rad": "Heat loss coefficient (W/°C)",
           "c_room_rad": "Room thermal mass (J/°C)",
           "calib_a": "Calibration: heating rate a (°C/min) — leave 0 to skip",
@@ -69,7 +70,9 @@
           "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip"
         },
         "data_description": {
-          "valve_characteristic": "linear: flow proportional to valve opening. quick_opening: ~80% of maximum flow at 10–15% opening, matching typical TRV behaviour."
+          "valve_characteristic": "linear: flow proportional to valve opening. quick_opening: ~80% of maximum flow at 10–15% opening, matching typical TRV behaviour.",
+          "flow_rate_max_kg_s": "Water mass flow at 100% valve opening. A 1.25 kW radiator with a 20 K design supply–return drop needs about 0.015 kg/s.",
+          "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic."
         }
       },
       "model_r2c2_radiator": {
@@ -85,6 +88,7 @@
           "flow_rate_max_kg_s": "Maximum water flow rate (kg/s)",
           "pipe_delay_seconds": "Pipe dead-time (seconds)",
           "valve_characteristic": "Valve flow characteristic",
+          "valve_curve": "Custom valve flow curve (optional)",
           "c_air": "Air node thermal mass (J/°C)",
           "c_fabric": "Building fabric thermal mass (J/°C)",
           "r_fabric": "Air-to-fabric thermal resistance (°C/W)",
@@ -97,8 +101,15 @@
           "calib_a": "Calibration: heating rate a (°C/min) — leave 0 to skip",
           "calib_tau": "Calibration: cooling time constant τ (minutes) — leave 0 to skip",
           "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip"
+        },
+        "data_description": {
+          "flow_rate_max_kg_s": "Water mass flow at 100% valve opening. A 1.25 kW radiator with a 20 K design supply–return drop needs about 0.015 kg/s.",
+          "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic."
         }
       }
+    },
+    "error": {
+      "invalid_valve_curve": "Enter comma-separated position:flow pairs from 0:0 to 100:100. Use percentages from 0 to 100, with strictly increasing positions and flow that stays the same or increases."
     }
   },
   "options": {
@@ -128,7 +139,16 @@
       },
       "thermal_model": {
         "title": "Thermal Model Parameters",
-        "description": "Physical parameters for the current model type. Calibration fields are optional — leave at 0 to keep existing values."
+        "description": "Physical parameters for the current model type. Calibration fields are optional — leave at 0 to keep existing values.",
+        "data": {
+          "flow_rate_max_kg_s": "Maximum water flow rate (kg/s)",
+          "valve_characteristic": "Valve flow characteristic",
+          "valve_curve": "Custom valve flow curve (optional)"
+        },
+        "data_description": {
+          "flow_rate_max_kg_s": "Water mass flow at 100% valve opening. A 1.25 kW radiator with a 20 K design supply–return drop needs about 0.015 kg/s.",
+          "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic."
+        }
       },
       "disturbances": {
         "title": "Disturbances",
@@ -171,6 +191,9 @@
           "sensor_delta": "Evaluated against the post-quantisation value. Typical Zigbee TRV: 0.1 °C."
         }
       }
+    },
+    "error": {
+      "invalid_valve_curve": "Enter comma-separated position:flow pairs from 0:0 to 100:100. Use percentages from 0 to 100, with strictly increasing positions and flow that stays the same or increases."
     }
   }
 }

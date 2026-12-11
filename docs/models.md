@@ -200,10 +200,15 @@ Q_loss = K_eff · (T_room − T_ext)
 K_eff = K_loss × weather_multiplier
 ```
 
-**Valve characteristic:** The valve position (0–1) is mapped to actual flow fraction before computing Q_in. Two curves are available:
+The radiator maps valve position to a flow fraction before computing `Q_in`.
+There are two presets.
 
 - `linear` — flow proportional to position (default).
 - `quick_opening` — piecewise-linear fit to typical TRV behaviour: nearly sealed below 2% opening, then rapid crack-open between 3–5%, saturating above ~14% at roughly 90% flow. This matches the physical behaviour of a thermostatic radiator valve where small positional movements near the seat produce disproportionately large flow changes.
+
+A [custom valve curve](configuration.md#valve_curve) overrides the selected
+preset in either radiator model. The interpolated fraction multiplies the
+configured maximum mass flow. The table below shows the two presets.
 
 | Position | Linear flow | Quick-opening flow |
 |---|---|---|
@@ -239,6 +244,7 @@ This avoids the singularity in the energy-balance method at low flow rates.
 | `c_room_rad` | Room thermal mass — air plus all contents (J/°C) | 1 000–20 000 000 | 500 000 |
 | `pipe_delay_seconds` | Dead time for hot water to reach radiator (s) | 0–600 | 0 |
 | `valve_characteristic` | Flow curve: `linear` or `quick_opening` | — | `linear` |
+| `valve_curve` | Optional position-to-flow table in percent | 0–100 per coordinate | Blank |
 
 ### Sizing guidance
 
@@ -257,7 +263,9 @@ Example: a 1 500 W radiator → `K_rad = 1500 / 142.5 ≈ 10.5 W/°C^1.3`.
 - Large double panel + fins (Type 22): ~15 000 J/°C
 - Default of 8 000 J/°C suits a medium domestic radiator.
 
-**`flow_rate_max_kg_s`** — Typical domestic values are 0.03–0.10 kg/s (1.8–6 L/min). A 15 mm pipe at low pressure typically flows 0.05 kg/s. The maximum rate is achieved at full valve opening.
+Estimate `flow_rate_max_kg_s` from the target radiator output and the design
+supply–return temperature drop. For example, approximately 1.25 kW at a 20 K
+drop requires 0.015 kg/s. See the [maximum flow setting](configuration.md#flow_rate_max_kg_s).
 
 **`pipe_delay_seconds`** — Estimate from pipe volume and flow rate: `delay = volume(L) / flow_rate(L/s)`. A 5-metre run of 15 mm pipe holds about 0.7 L; at 0.05 kg/s that is ~14 seconds of delay.
 

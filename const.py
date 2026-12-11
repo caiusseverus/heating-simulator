@@ -48,6 +48,7 @@ CONF_HEAT_LOSS_COEFF_RAD = "heat_loss_coefficient_rad"
 CONF_C_ROOM_RAD = "c_room_rad"              # J/°C  — room thermal mass (rad model)
 CONF_PIPE_DELAY = "pipe_delay_seconds"       # dead-time for hot water to reach radiator
 CONF_VALVE_CHARACTERISTIC = "valve_characteristic"  # flow curve: linear or quick_opening
+CONF_VALVE_CURVE = "valve_curve"  # optional position:flow percentage table
 
 # Valve characteristic options
 VALVE_CHAR_LINEAR = "linear"

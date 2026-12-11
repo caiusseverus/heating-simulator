@@ -56,6 +56,7 @@ from .const import (
     CONF_C_ROOM_RAD,
     CONF_PIPE_DELAY,
     CONF_VALVE_CHARACTERISTIC,
+    CONF_VALVE_CURVE,
     VALVE_CHAR_LINEAR,
     VALVE_CHAR_QUICK_OPENING,
     # calibration
@@ -128,6 +129,7 @@ from .const import (
     CONF_WIND_SPEED, CONF_WIND_COEFFICIENT, CONF_RAIN_INTENSITY, CONF_RAIN_MOISTURE_FACTOR,
     DEFAULT_WIND_SPEED, DEFAULT_WIND_COEFFICIENT, DEFAULT_RAIN_INTENSITY, DEFAULT_RAIN_MOISTURE_FACTOR,
 )
+from .thermal_model import parse_valve_curve
 
 
 # ---------------------------------------------------------------------------
@@ -137,6 +139,17 @@ from .const import (
 def _g(cfg: dict, key: str, default):
     """Read from merged config; fall back to default if absent."""
     return cfg.get(key, default)
+
+
+def _validate_valve_curve(user_input: dict) -> dict[str, str]:
+    """Validate the curve and store blank explicitly to clear setup values."""
+    curve = user_input.get(CONF_VALVE_CURVE, "").strip()
+    try:
+        parse_valve_curve(curve)
+    except ValueError:
+        return {CONF_VALVE_CURVE: "invalid_valve_curve"}
+    user_input[CONF_VALVE_CURVE] = curve
+    return {}
 
 
 # ---------------------------------------------------------------------------
@@ -243,6 +256,7 @@ STEP_RADIATOR_SCHEMA = vol.Schema({
     vol.Required(CONF_VALVE_CHARACTERISTIC, default=DEFAULT_VALVE_CHARACTERISTIC): vol.In(
         [VALVE_CHAR_LINEAR, VALVE_CHAR_QUICK_OPENING]
     ),
+    vol.Optional(CONF_VALVE_CURVE): str,
     vol.Optional(CONF_CALIB_A,   default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
     vol.Optional(CONF_CALIB_TAU, default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=100000)),
     vol.Optional(CONF_CALIB_B,   default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
@@ -275,6 +289,7 @@ STEP_R2C2_RADIATOR_SCHEMA = vol.Schema({
     vol.Required(CONF_VALVE_CHARACTERISTIC, default=DEFAULT_VALVE_CHARACTERISTIC): vol.In(
         [VALVE_CHAR_LINEAR, VALVE_CHAR_QUICK_OPENING]
     ),
+    vol.Optional(CONF_VALVE_CURVE): str,
     # Room (R2C2)
     vol.Required(CONF_C_AIR, default=DEFAULT_C_AIR): vol.All(
         vol.Coerce(float), vol.Range(min=1000, max=2_000_000)
@@ -419,6 +434,7 @@ def _radiator_model_schema(cfg: dict) -> vol.Schema:
         vol.Required(CONF_VALVE_CHARACTERISTIC, default=_g(cfg, CONF_VALVE_CHARACTERISTIC, DEFAULT_VALVE_CHARACTERISTIC)): vol.In(
             [VALVE_CHAR_LINEAR, VALVE_CHAR_QUICK_OPENING]
         ),
+        vol.Optional(CONF_VALVE_CURVE): str,
         vol.Optional(CONF_CALIB_A,   default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
         vol.Optional(CONF_CALIB_TAU, default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=100000)),
         vol.Optional(CONF_CALIB_B,   default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
@@ -455,6 +471,7 @@ def _r2c2_radiator_model_schema(cfg: dict) -> vol.Schema:
         vol.Required(CONF_VALVE_CHARACTERISTIC, default=_g(cfg, CONF_VALVE_CHARACTERISTIC, DEFAULT_VALVE_CHARACTERISTIC)): vol.In(
             [VALVE_CHAR_LINEAR, VALVE_CHAR_QUICK_OPENING]
         ),
+        vol.Optional(CONF_VALVE_CURVE): str,
         # Room (R2C2)
         vol.Required(CONF_C_AIR, default=float(_g(cfg, CONF_C_AIR, DEFAULT_C_AIR))): vol.All(
             vol.Coerce(float), vol.Range(min=1000, max=2_000_000)
@@ -683,22 +700,32 @@ class HeatingSimulatorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_model_radiator(self, user_input=None) -> FlowResult:
         """Step 2c: Wet radiator model parameters."""
-        if user_input is not None:
+        errors = _validate_valve_curve(user_input) if user_input is not None else {}
+        if user_input is not None and not errors:
             name = self._setup_data.get("name", "Heating Simulator")
             merged = {**self._setup_data, **user_input}
             merged = apply_calibration_radiator(merged, merged)
             return self.async_create_entry(title=name, data=merged)
-        return self.async_show_form(step_id="model_radiator", data_schema=STEP_RADIATOR_SCHEMA)
+        return self.async_show_form(
+            step_id="model_radiator",
+            data_schema=self.add_suggested_values_to_schema(STEP_RADIATOR_SCHEMA, user_input or {}),
+            errors=errors,
+        )
 
     async def async_step_model_r2c2_radiator(self, user_input=None) -> FlowResult:
         """Step 2d: R2C2 + radiator model parameters."""
-        if user_input is not None:
+        errors = _validate_valve_curve(user_input) if user_input is not None else {}
+        if user_input is not None and not errors:
             name = self._setup_data.get("name", "Heating Simulator")
             merged = {**self._setup_data, **user_input}
             merged = apply_calibration_r2c2_radiator(merged, merged)
             merged = _strip_unused_r2c2_radiator_fields(merged)
             return self.async_create_entry(title=name, data=merged)
-        return self.async_show_form(step_id="model_r2c2_radiator", data_schema=STEP_R2C2_RADIATOR_SCHEMA)
+        return self.async_show_form(
+            step_id="model_r2c2_radiator",
+            data_schema=self.add_suggested_values_to_schema(STEP_R2C2_RADIATOR_SCHEMA, user_input or {}),
+            errors=errors,
+        )
 
     @staticmethod
     @callback
@@ -768,9 +795,12 @@ class HeatingSimulatorOptionsFlow(config_entries.OptionsFlow):
     async def async_step_thermal_model(self, user_input=None) -> FlowResult:
         """Model physics parameters, pre-populated from current config."""
         cfg = self._cfg
-        if user_input is not None:
+        model_type = cfg.get(CONF_MODEL_TYPE, MODEL_SIMPLE)
+        errors: dict[str, str] = {}
+        if user_input is not None and model_type in (MODEL_RADIATOR, MODEL_R2C2_RADIATOR):
+            errors = _validate_valve_curve(user_input)
+        if user_input is not None and not errors:
             user_input = dict(user_input)
-            model_type = cfg.get(CONF_MODEL_TYPE, MODEL_SIMPLE)
             if model_type == MODEL_SIMPLE:
                 user_input = apply_calibration_simple(user_input, cfg)
             elif model_type == MODEL_R2C2:
@@ -792,20 +822,24 @@ class HeatingSimulatorOptionsFlow(config_entries.OptionsFlow):
                 user_input = _strip_unused_r2c2_radiator_fields(user_input)
             return self._save_and_return(user_input)
         schema = _thermal_model_schema_for_cfg(cfg)
-        model_type = cfg.get(CONF_MODEL_TYPE, MODEL_SIMPLE)
         suggested_values: dict[str, Any] = {}
         if model_type == MODEL_R2C2:
             suggested_values[CONF_SOLAR_ENTITY] = _g(cfg, CONF_SOLAR_ENTITY, "")
         elif model_type == MODEL_RADIATOR:
             suggested_values[CONF_FLOW_TEMP_ENTITY] = _g(cfg, CONF_FLOW_TEMP_ENTITY, "")
+            suggested_values[CONF_VALVE_CURVE] = _g(cfg, CONF_VALVE_CURVE, "")
         elif model_type == MODEL_R2C2_RADIATOR:
             suggested_values[CONF_SOLAR_ENTITY] = _g(cfg, CONF_SOLAR_ENTITY, "")
             suggested_values[CONF_FLOW_TEMP_ENTITY] = _g(cfg, CONF_FLOW_TEMP_ENTITY, "")
+            suggested_values[CONF_VALVE_CURVE] = _g(cfg, CONF_VALVE_CURVE, "")
+        if errors:
+            suggested_values.update(user_input)
         if suggested_values:
             schema = self.add_suggested_values_to_schema(schema, suggested_values)
         return self.async_show_form(
             step_id="thermal_model",
             data_schema=schema,
+            errors=errors,
         )
 
     # -- Disturbances ------------------------------------------------------

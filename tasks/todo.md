@@ -65,3 +65,41 @@ Plan confirmed against requested minimal scope: retain thermal equations and pub
 - Regression verification uses the actual coordinator class and pure thermal model without requiring Home Assistant. Ideal 2 kW / 11.4-second pulses yield 22,800 J at all tested positions and 5/10/30-second publication intervals. Tests also cover multiple short pulses, duplicate commands, delayed ticks, linear power, inactive clocks, and reset.
 - Python compilation and git diff whitespace checks pass. Independent source review found no blocker.
 - Limits: no live Home Assistant validation; thermal equations, heater lag integration, radiator delay approximations, and sensor lag's nominal interval remain unchanged. These retain their existing numerical limitations.
+
+# Valve flow curve proposal review
+
+Plan confirmed against the request to investigate and comment.
+
+- [x] Read repository guidance and locate both radiator flow paths.
+- [x] Reproduce steady-state output for both presets and the proposed curve.
+- [x] Check the flow-rate claim and evaluate configuration tradeoffs.
+- [x] Record findings and verification limits.
+
+## Valve flow curve review
+
+- At 70 °C supply, fixed 20 °C room air, and 0.015 kg/s, the proposed curve gives 0%, 33.5%, 73.2%, and 91.5% of full-open heat output at 7%, 10%, 15%, and 25% command.
+- Recommend an opt-in point table for both radiator models, with shared interpolation, validated monotonic points, and normalized endpoints. Keep the existing presets and flow default for reproducibility.
+- At full opening the default radiator produces 988 W at 0.015 kg/s with a 15.8 K modelled water-side drop, and 1,351 W at 0.05 kg/s with a 6.5 K drop.
+- Verified with the pure-Python radiator model at fixed room temperature. All 10 existing tests pass. No runtime implementation or live Home Assistant testing was requested.
+
+# Custom valve flow table implementation plan
+
+Plan checked against both radiator models and their setup and options schemas.
+
+- [x] Add an optional `valve_curve` text field to setup and reconfiguration for Wet Radiator and R2C2 + Radiator. Show the current value when editing. Explain that a populated field overrides the selected preset and that clearing the field restores the preset. Ensure clearing an options value also overrides any curve saved at initial setup.
+- [x] Accept comma-separated `position:flow` pairs in percent, with surrounding whitespace and decimal values allowed. Require at least two points, finite values in 0–100, strictly increasing positions, nondecreasing flow, and endpoints `0:0` and `100:100`. Return a translated field error on invalid input and retain the user's text for correction. Store the validated text in the config entry and normalize it to a tuple of fractional pairs once when constructing the model.
+- [x] Pass that tuple through the coordinator to both radiator models. Reuse `_interp1d` in the shared valve-flow function after pipe delay. Multiply the resulting flow fraction by `flow_rate_max_kg_s` through the existing heat-input calculation. Preserve preset behavior for entries without a curve and full-open calibration for tables with the required endpoints.
+- [x] Update the field help and configuration docs for the existing maximum-flow setting. It is already editable in setup and Configure for both radiator models, with a range of 0.001–1.0 kg/s and a default of 0.05 kg/s. Keep those values. Document sizing from target heat output divided by water specific heat and design supply–return drop. Show `0:0, 7:0, 10:15, 15:50, 25:80, 100:100` with 0.015 kg/s as a worked example. Treat an optional live flow control as a separate feature for experiments that need flow changes during a run.
+- [x] Test parser validation, interpolation, closed and flat segments, full-open flow, pipe delay, and steady-state heat output. Verify setup and options handler submissions and rebuilding either model with a cleared setup-time curve. Confirm preset parity against the pre-change models and run the existing suite.
+- [ ] Smoke-test the forms and reload in a running Home Assistant instance.
+
+## Implementation review
+
+Both radiator models already consume the same maximum-flow setting and apply the
+same valve mapping before the water-side heat calculation. The proposal needs
+one new configuration field. The existing maximum-flow field supplies the scale
+in kg/s. Sizing examples should distinguish the design supply–return drop from
+the simulator's estimated return-temperature diagnostic. All 18 local tests
+pass. Setup and options handling passed a local smoke check using Voluptuous
+schemas and Home Assistant's schema suggestion helper.
+A running Home Assistant instance was unavailable for the UI and reload smoke test.

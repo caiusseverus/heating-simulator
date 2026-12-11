@@ -56,6 +56,7 @@ from .const import (
     CONF_C_ROOM_RAD,
     CONF_PIPE_DELAY,
     CONF_VALVE_CHARACTERISTIC,
+    CONF_VALVE_CURVE,
     # model types
     MODEL_SIMPLE,
     MODEL_R2C2,
@@ -113,7 +114,13 @@ from .const import (
     CONF_WIND_SPEED, CONF_WIND_COEFFICIENT, CONF_RAIN_INTENSITY, CONF_RAIN_MOISTURE_FACTOR,
     DEFAULT_WIND_SPEED, DEFAULT_WIND_COEFFICIENT, DEFAULT_RAIN_INTENSITY, DEFAULT_RAIN_MOISTURE_FACTOR,
 )
-from .thermal_model import SimpleThermalModel, R2C2ThermalModel, WetRadiatorModel, R2C2RadiatorModel
+from .thermal_model import (
+    SimpleThermalModel,
+    R2C2ThermalModel,
+    WetRadiatorModel,
+    R2C2RadiatorModel,
+    parse_valve_curve,
+)
 from .disturbances import ExternalTempProfile, OccupancyProfile, WeatherProfile
 
 _LOGGER = logging.getLogger(__name__)
@@ -374,6 +381,7 @@ class HeatingSimulator:
                 flow_rate_max=float(cfg.get(CONF_FLOW_RATE_MAX, DEFAULT_FLOW_RATE_MAX)),
                 pipe_delay=float(cfg.get(CONF_PIPE_DELAY, DEFAULT_PIPE_DELAY)),
                 valve_characteristic=cfg.get(CONF_VALVE_CHARACTERISTIC, DEFAULT_VALVE_CHARACTERISTIC),
+                valve_curve=parse_valve_curve(cfg.get(CONF_VALVE_CURVE, "")),
                 c_air=float(cfg.get(CONF_C_AIR, DEFAULT_C_AIR)),
                 c_fabric=float(cfg.get(CONF_C_FABRIC, DEFAULT_C_FABRIC)),
                 r_fabric=float(cfg.get(CONF_R_FABRIC, DEFAULT_R_FABRIC)),
@@ -396,6 +404,7 @@ class HeatingSimulator:
                 c_room=float(cfg.get(CONF_C_ROOM_RAD, DEFAULT_C_ROOM_RAD)),
                 pipe_delay=float(cfg.get(CONF_PIPE_DELAY, DEFAULT_PIPE_DELAY)),
                 valve_characteristic=cfg.get(CONF_VALVE_CHARACTERISTIC, DEFAULT_VALVE_CHARACTERISTIC),
+                valve_curve=parse_valve_curve(cfg.get(CONF_VALVE_CURVE, "")),
                 initial_temp=initial_temp,
                 initial_external_temp=initial_ext,
             )
