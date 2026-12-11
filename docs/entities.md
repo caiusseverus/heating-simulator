@@ -64,6 +64,7 @@ The `steady_state_temperature` entity includes the following attributes:
 | Entity | Description | Unit |
 |---|---|---|
 | `sensor.*_radiator_temperature` | Radiator mean water/metal temperature | °C |
+| `sensor.*_applied_flow_temperature` | Supply temperature applied to the radiator | °C |
 | `sensor.*_radiator_heat_input` | Q_in: heat transferred from boiler into the radiator | W |
 | `sensor.*_radiator_heat_output` | Q_out: heat emitted by the radiator to the room | W |
 | `sensor.*_radiator_return_temperature` | Estimated radiator return water temperature (AMTD approximation, clamped to T_room) | °C |
@@ -76,6 +77,12 @@ The `steady_state_temperature` entity includes the following attributes:
 | `output_fraction` | Current output as a fraction of nominal ΔT50 output |
 
 ---
+
+**Applied Flow Temperature** updates on the normal sensor publication interval.
+Its `mode` attribute identifies the active compensation mode. Automatic modes
+also report `base_temperature`, `load_adjustment`, `raw_temperature`, and
+`limited`. The `room_error` attribute is the target minus simulated room
+temperature in Load and Combined modes.
 
 ### R2C2 + Radiator model (additional entities)
 
@@ -108,7 +115,8 @@ These entities allow you to drive the simulation and override parameters.
 
 | Entity | Description | Range | Unit |
 |---|---|---|---|
-| `number.*_flow_temperature_override` | Boiler flow temperature override (°C). Overrides both entity and fixed value. | 20–90 | °C |
+| `number.*_flow_temperature_override` | Manual supply temperature. Available when compensation is disabled. A subsequent update from a bound flow-temperature entity takes over. | 20–85 | °C |
+| `number.*_compensation_room_target` | Live room target for Load and Combined modes. Defaults to 20 °C and is stored in the simulator snapshot. | 5–35 | °C |
 
 ---
 

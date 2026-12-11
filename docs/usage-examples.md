@@ -47,7 +47,9 @@ Observe `sensor.heating_sim_radiator_temperature` to see the thermal lag between
 
 ### Weather-compensated flow temperature
 
-Adjust boiler flow temperature based on outdoor conditions. This automation updates the override whenever the outdoor sensor changes:
+For built-in weather compensation, open **Configure → Flow temperature compensation** on either radiator model and select **Weather**. Set the coefficient and supply temperature limits, then check **Applied Flow Temperature** as the simulator's outdoor temperature changes. At 5 °C outdoors, a coefficient of 1.4 requests 51 °C before applying the limits. See the [compensation settings](configuration.md#flow-temperature-compensation) for Load and Combined modes.
+
+To test your own curve from a Home Assistant automation, leave compensation **Disabled**. This example updates the manual override whenever the outdoor sensor changes:
 
 ```yaml
 automation:
@@ -254,7 +256,7 @@ hours_to_show: 6
 2. Set `flow_temperature = 40` (low temperature heat pump).
 3. Size `k_radiator` for your actual radiators (remember: output at ΔT20 is ~28% of nameplate).
 4. Compare room warm-up time and peak output against a 70 °C boiler scenario.
-5. Test weather-compensated flow temperature using the automation example above.
+5. Enable **Weather** compensation and use **Applied Flow Temperature** to compare how the radiator responds at different outdoor temperatures.
 
 ### 4. Test sensor quality impact
 

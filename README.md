@@ -10,7 +10,8 @@ A custom integration providing physics-based room thermal models for testing and
 - **Sensor imperfection pipeline** — simulate real-world sensor lag, bias, noise, quantisation, and rate-limiting
 - **Disturbance inputs** — diurnal external temperature profile, stochastic occupancy and cooking heat gain, and wind/rain effects on heat loss
 - **Behavioural calibration** — derive model parameters from observed room behaviour instead of physical measurements
-- **Live overrides** — solar irradiance, flow temperature, and external temperature can all be overridden at runtime via number entities
+- **Radiator controls** — [custom valve flow curves](docs/configuration.md#valve_curve) and optional [weather, load, or combined flow-temperature compensation](docs/configuration.md#flow-temperature-compensation)
+- **Live overrides** — adjust solar irradiance, outdoor temperature, and manual flow temperature via number entities
 - **Service calls** — `reset_model` to set known initial conditions, `set_weather` to update wind and rain live
 - **State restoration** — room, fabric, and radiator temperatures are restored from the HA state machine on restart
 - **Two control modes** — proportional (0–100% number entity) or PWM (on/off switch)
