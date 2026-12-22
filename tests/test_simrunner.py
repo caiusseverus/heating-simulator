@@ -35,6 +35,9 @@ class ScoreTests(unittest.TestCase):
     def test_cooling_to_a_lower_target_is_not_overshoot(self):
         self.assertEqual(score(rows((21, 20), (21, 21.2), (18, 21.1), (18, 18.5)))["overshoot_c"], 0.2)
 
+    def test_warming_past_a_lowered_target_is_overshoot(self):
+        self.assertEqual(score(rows((22, 17), (18, 17), (18, 19)))["overshoot_c"], 1.0)
+
     def test_no_target(self):
         self.assertIsNone(score(rows((None, 20)))["mean_abs_error_c"])
 
@@ -114,6 +117,37 @@ class RunTests(unittest.TestCase):
         mean_room = sum(float(row["room_true"]) for row in samples) / len(samples)
         stored = 1_500_000 * (float(samples[-1]["room_true"]) - float(samples[0]["room_true"])) / 3.6e6
         self.assertAlmostEqual(summaries[0]["energy_kwh"], 50 * (mean_room - 5) * 24 / 1000 + stored, delta=0.1)
+
+    def test_recording_more_often_does_not_change_the_run(self):
+        """A quick room with slow updates, where one more step would switch the heater differently."""
+        scenario = """
+base: {root}/simrunner/scenarios/generic_thermostat.yaml
+duration: 900s
+record_every: {every}
+room: {{update_interval_seconds: 300, thermal_inertia: 300, thermal_mass: 100000, heat_loss_coefficient: 100,
+  heater_power_watts: 2000, external_temperature_fixed: 17}}
+events:
+  - {{at: 0, action: climate.set_hvac_mode, data: {{hvac_mode: heat}}}}
+  - {{at: 0, action: climate.set_temperature, data: {{temperature: 18.65}}}}
+"""
+        samples = {}
+        with tempfile.TemporaryDirectory() as folder:
+            for every in (300, 60, 7):
+                path = Path(folder, "often.yaml")
+                path.write_text(scenario.format(root=ROOT, every=every))
+                done = subprocess.run(
+                    [sys.executable, "-m", "simrunner", str(path), "--csv", f"{folder}/often.csv"],
+                    cwd=ROOT, capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+                with Path(folder, "often.csv").open() as file:
+                    samples[every] = {float(row["elapsed_s"]): row for row in csv.DictReader(file)}
+        for every, times in ((60, (300, 600, 900)), (7, (900,))):
+            for time in times:
+                for column in ("room_true", "energy_kwh"):
+                    self.assertEqual(samples[every][time][column], samples[300][time][column])
+        # Samples between two updates still show the room at that moment.
+        self.assertNotEqual(samples[60][360]["room_true"], samples[60][300]["room_true"])
 
     def test_the_last_sample_is_at_the_requested_duration(self):
         for duration, times in ((75, [0, 60, 75]), (120, [0, 60, 120]), (20, [0, 20])):

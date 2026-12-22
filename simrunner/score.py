@@ -10,9 +10,9 @@ BAND = 0.5  # °C either side of the target
 def score(rows: list[dict[str, Any]], after: float = 0) -> dict[str, float | None]:
     """Score samples that have a target, using the true room temperature.
 
-    Samples before `after` seconds are not scored. Overshoot
-    counts only after the room has reached a raised target, so cooling down to a
-    lower one is not treated as overshoot.
+    Samples before `after` seconds are not scored. Overshoot counts once the room
+    has warmed up to its target from below, whether the target was raised or
+    lowered. A room that cools down to a lower target has not overshot it.
     """
     errors = []
     overshoot = 0.0

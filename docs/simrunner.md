@@ -104,7 +104,7 @@ Scores use the true room temperature, not the sensor reading.
 |---|---|
 | `mean_abs_error_c` | Mean distance from the target |
 | `within_band_percent` | Share of samples within 0.5 °C of the target |
-| `overshoot_c` | Highest temperature above a raised target, after first reaching it |
+| `overshoot_c` | Highest temperature above the target, after the room has warmed up to it |
 | `energy_kwh` | Heat delivered to the room |
 | `actuator_changes` | State changes of the valve or switch |
 

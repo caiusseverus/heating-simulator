@@ -109,7 +109,7 @@ Each score has `mean`, `min` and `max` over the repeats. Scores cover only the d
 |---|---|---|
 | `mean_abs_error_c` | Average distance from the target, including warm-up and cool-down | Lower |
 | `within_band_percent` | Time within 0.5 °C of the target | Higher |
-| `overshoot_c` | Highest temperature above a raised target | Lower |
+| `overshoot_c` | Highest temperature above the target, after the room has warmed up to it | Lower |
 | `energy_kwh` | Heat delivered. A cooler room also uses less. | Depends |
 | `actuator_changes` | Movements of the valve or switch | Lower, for wear |
 

@@ -329,6 +329,28 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(manager.debug_file(run_id))
         self.assertEqual(set(Path("/dev/shm").glob("heating_simulator_*")), before)
 
+    async def test_a_run_cannot_be_deleted_before_its_files_are_written(self):
+        manager = self.runs.RunManager(self.hass)
+        pack, entered, leave = self.runs.pack_debug, threading.Event(), threading.Event()
+
+        def slow_pack(folder):
+            entered.set()
+            leave.wait(30)
+            return pack(folder)
+
+        with unittest.mock.patch.object(self.runs, "pack_debug", slow_pack):
+            run_id = await manager.async_start({**REQUEST, "debug": True})
+            self.assertTrue(await asyncio.to_thread(entered.wait, 60))
+            self.assertEqual(manager.runs[0]["status"], "running")
+            with self.assertRaises(self.runs.RunError):
+                await manager.async_delete(run_id)
+            leave.set()
+            await manager._task
+        self.assertEqual(manager.runs[0]["status"], "done")
+        self.assertTrue(manager.debug_file(run_id).is_file())
+        await manager.async_delete(run_id)
+        self.assertFalse(manager.folder(run_id).exists())
+
     async def test_only_one_comparison_starts(self):
         manager = self.runs.RunManager(self.hass)
         started = await asyncio.gather(*(manager.async_start(REQUEST) for _ in range(3)), return_exceptions=True)

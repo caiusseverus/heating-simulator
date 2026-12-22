@@ -6,6 +6,7 @@ Import this module only after `SimClock.install`.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import math
 import os
@@ -117,9 +118,8 @@ class _Recorder:
         self._climate = climate
         self._actuator = actuator
         self._simulator = hass.data[ROOM_DOMAIN][ROOM_ID]
-        self._model = self._simulator.model
         self._room_sensor = _resolve(hass, "{room:temperature}")
-        self._joules_before = self._model.delivered_joules
+        self._joules_before = self._simulator.model.delivered_joules
         self._actuator_changes = 0
         self.rows: list[dict[str, Any]] = []
         hass.bus.async_listen(EVENT_STATE_CHANGED, self._count_change)
@@ -130,19 +130,31 @@ class _Recorder:
         if event.data["entity_id"] == self._actuator and old and new and old.state != new.state:
             self._actuator_changes += 1
 
+    def _model_now(self) -> Any:
+        """Return the room at this moment, which can fall between two of its updates.
+
+        Only a copy is moved forward: watching the room must not change the run.
+        """
+        since_update = time.monotonic() - self._simulator._last_update_time
+        if since_update <= 0:
+            return self._simulator.model
+        model = copy.deepcopy(self._simulator.model)
+        model.step(since_update)
+        return model
+
     def sample(self, elapsed: float) -> None:
-        self._simulator._advance_to()  # a sample can fall between two updates of the room
+        model = self._model_now()
         climate = self._hass.states.get(self._climate)
         room = self._hass.states.get(self._room_sensor)
         actuator = self._hass.states.get(self._actuator)
         self.rows.append({
             "elapsed_s": round(elapsed, 3),
             "target": climate.attributes.get("temperature"),
-            "room_true": round(self._model.temperature, 4),
+            "room_true": round(model.temperature, 4),
             "room_sensor": room.state,
             "hvac_mode": climate.state,
             "actuator": actuator.state,
-            "energy_kwh": round((self._model.delivered_joules - self._joules_before) / 3.6e6, 5),
+            "energy_kwh": round((model.delivered_joules - self._joules_before) / 3.6e6, 5),
             "actuator_changes": self._actuator_changes,
         })
 

@@ -338,3 +338,14 @@ Scope: review only; no runtime code changed.
 
 - 106 tests pass, 10 of them new. The new run, copy and duration tests fail on the previous code. The page fix was checked with a delayed answer in Node, outside the test suite.
 - Over two simulated days the old heat score was within 0.01% at the default 10-second interval, 0.1% at 60 seconds and 3.4% at 300 seconds, so earlier comparisons at the default interval stand.
+
+# Fix the findings of the second review (2026-12-22)
+
+- [x] Taking a sample no longer moves the room forward, which changed the run. Samples between two updates are read from a copy of the model.
+- [x] A run stays "running" until its files are written, so it cannot be deleted while they are being made.
+- [x] Overshoot: the wording now matches the score, which counts any warming past the target from below, also after the target was lowered.
+
+## Review
+
+- 109 tests pass. The new sampling and deletion tests fail on the previous commit.
+- Recording every 60 or 300 seconds for a day still differs by up to 0.01 °C, and by 5 of about 335 valve changes with SmartPI. The samples are timers too, so they shift the simulated timer delays of up to 2 ms.

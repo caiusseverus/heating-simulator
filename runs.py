@@ -303,33 +303,41 @@ class RunManager:
         # In memory where possible: thermostats that save often would wait for the disk.
         memory = "/dev/shm" if os.access("/dev/shm", os.W_OK) else tempfile.gettempdir()
         work_folder = Path(memory, f"heating_simulator_{run['id']}")
+        outcome: dict[str, Any] = {}
         try:
             await _finish(self._hass.async_add_executor_job(self._prepare, folder, work_folder, run, scenario))
             await async_process_requirements(self._hass, DOMAIN, [REQUIREMENT], False)
-            run |= await self._execute(run, folder, work_folder)
+            outcome |= await self._execute(run, folder, work_folder)
             if (folder / "debug").is_dir():  # also after a failure, when it matters most
-                run["debug_bytes"] = await _finish(self._hass.async_add_executor_job(pack_debug, folder))
+                outcome["debug_bytes"] = await _finish(self._hass.async_add_executor_job(pack_debug, folder))
         except asyncio.CancelledError:
-            if run["status"] == "running":
-                run |= {"status": "cancelled"}
+            outcome.setdefault("status", "cancelled")
         except RequirementsNotFound:
-            run |= {"status": "failed", "error": f"Could not install {REQUIREMENT}. See the Home Assistant log."}
+            outcome |= {"status": "failed", "error": f"Could not install {REQUIREMENT}. See the Home Assistant log."}
         except Exception:
             _LOGGER.exception("Simulation failed")
-            run |= {"status": "failed", "error": "Unexpected error. See the Home Assistant log."}
+            outcome |= {"status": "failed", "error": "Unexpected error. See the Home Assistant log."}
+        outcome["finished"] = dt_util.utcnow().isoformat()
+        try:
+            await _finish(self._hass.async_add_executor_job(self._close, folder, work_folder, {**run, **outcome}))
+            await self._prune()
+        except OSError:
+            _LOGGER.exception("Could not store the simulation result")
         finally:
-            for unfinished in (work_folder, folder / "debug"):
-                await self._hass.async_add_executor_job(shutil.rmtree, unfinished, True)
-            run["finished"] = dt_util.utcnow().isoformat()
-        await self._hass.async_add_executor_job(self._write_run, folder, run)
-        await self._prune()
-        self._changed()
+            # Last, because a run can be deleted as soon as it is no longer running.
+            run |= outcome
+            self._changed()
 
     def _prepare(self, folder: Path, work_folder: Path, run: dict[str, Any], scenario: dict[str, Any]) -> None:
         work_folder.mkdir(mode=0o700)
         folder.mkdir(parents=True, exist_ok=True)
         # JSON is also YAML, and it accepts the text types that live settings can hold.
         (folder / "scenario.yaml").write_text(json.dumps(scenario, cls=JSONEncoder, indent=2))
+        self._write_run(folder, run)
+
+    def _close(self, folder: Path, work_folder: Path, run: dict[str, Any]) -> None:
+        for unfinished in (work_folder, folder / "debug"):
+            shutil.rmtree(unfinished, ignore_errors=True)
         self._write_run(folder, run)
 
     @staticmethod
