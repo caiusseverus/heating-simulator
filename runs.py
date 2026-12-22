@@ -225,6 +225,15 @@ def pack_debug(folder: Path) -> int:
     return (folder / "debug.zip").stat().st_size
 
 
+async def _finish(work: asyncio.Future) -> Any:
+    """Wait for work on files. When cancelled, let it end first, so it cannot write after the clean-up."""
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        await asyncio.wait([work])
+        raise
+
+
 class RunManager:
     """Start, follow and store runs. One comparison runs at a time."""
 
@@ -232,7 +241,7 @@ class RunManager:
         self._hass = hass
         self._folder = Path(hass.config.path(".storage", f"{DOMAIN}_runs"))
         self._runs: dict[str, dict[str, Any]] = {}
-        self._process: asyncio.subprocess.Process | None = None
+        self._preparing: object | None = None  # identifies the request that is being prepared
         self._task: asyncio.Task | None = None
         self._listeners: list[Any] = []
 
@@ -268,9 +277,16 @@ class RunManager:
             listener()
 
     async def async_start(self, request: dict[str, Any]) -> str:
-        if self._task and not self._task.done():
+        if self._preparing or (self._task and not self._task.done()):
             raise RunError("Another comparison is still running")
-        scenario, warnings = await build_scenario(self._hass, request)
+        self._preparing = this = object()
+        try:
+            scenario, warnings = await build_scenario(self._hass, request)
+            if self._preparing is not this:
+                raise RunError("The comparison was stopped before it started")
+        finally:
+            if self._preparing is this:
+                self._preparing = None
         run_id = ulid_util.ulid_now()
         run = {
             "id": run_id, "name": request["name"], "created": dt_util.utcnow().isoformat(),
@@ -285,16 +301,15 @@ class RunManager:
     async def _run(self, run: dict[str, Any], scenario: dict[str, Any]) -> None:
         folder = self._folder / run["id"]
         # In memory where possible: thermostats that save often would wait for the disk.
-        memory = "/dev/shm" if os.access("/dev/shm", os.W_OK) else None
-        work_folder = await self._hass.async_add_executor_job(tempfile.mkdtemp, None, "heating_simulator_", memory)
+        memory = "/dev/shm" if os.access("/dev/shm", os.W_OK) else tempfile.gettempdir()
+        work_folder = Path(memory, f"heating_simulator_{run['id']}")
         try:
+            await _finish(self._hass.async_add_executor_job(self._prepare, folder, work_folder, run, scenario))
             await async_process_requirements(self._hass, DOMAIN, [REQUIREMENT], False)
-            await self._hass.async_add_executor_job(self._write_scenario, folder, run, scenario)
             run |= await self._execute(run, folder, work_folder)
             if (folder / "debug").is_dir():  # also after a failure, when it matters most
-                run["debug_bytes"] = await self._hass.async_add_executor_job(pack_debug, folder)
+                run["debug_bytes"] = await _finish(self._hass.async_add_executor_job(pack_debug, folder))
         except asyncio.CancelledError:
-            await self._kill()
             if run["status"] == "running":
                 run |= {"status": "cancelled"}
         except RequirementsNotFound:
@@ -303,7 +318,6 @@ class RunManager:
             _LOGGER.exception("Simulation failed")
             run |= {"status": "failed", "error": "Unexpected error. See the Home Assistant log."}
         finally:
-            self._process = None
             for unfinished in (work_folder, folder / "debug"):
                 await self._hass.async_add_executor_job(shutil.rmtree, unfinished, True)
             run["finished"] = dt_util.utcnow().isoformat()
@@ -311,7 +325,8 @@ class RunManager:
         await self._prune()
         self._changed()
 
-    def _write_scenario(self, folder: Path, run: dict[str, Any], scenario: dict[str, Any]) -> None:
+    def _prepare(self, folder: Path, work_folder: Path, run: dict[str, Any], scenario: dict[str, Any]) -> None:
+        work_folder.mkdir(mode=0o700)
         folder.mkdir(parents=True, exist_ok=True)
         # JSON is also YAML, and it accepts the text types that live settings can hold.
         (folder / "scenario.yaml").write_text(json.dumps(scenario, cls=JSONEncoder, indent=2))
@@ -324,7 +339,7 @@ class RunManager:
             temporary.write_text(json.dumps(run))
             temporary.replace(folder / "run.json")
 
-    def _environment(self, work_folder: str) -> dict[str, str]:
+    def _environment(self, work_folder: Path) -> dict[str, str]:
         environment = {key: value for key, value in os.environ.items() if key not in _PRIVATE_ENVIRONMENT}
         # Packages that Home Assistant installed below its own folder.
         folder = self._hass.config.config_dir
@@ -332,13 +347,13 @@ class RunManager:
         if extra:
             environment["PYTHONPATH"] = os.pathsep.join(extra)
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
-        environment["SIMRUNNER_FOLDER"] = work_folder
+        environment["SIMRUNNER_FOLDER"] = str(work_folder)
         return environment
 
-    async def _execute(self, run: dict[str, Any], folder: Path, work_folder: str) -> dict[str, Any]:
+    async def _execute(self, run: dict[str, Any], folder: Path, work_folder: Path) -> dict[str, Any]:
         request = run["request"]
         debug = ("--debug", str(folder / "debug")) if request.get("debug") else ()
-        self._process = await asyncio.create_subprocess_exec(
+        process = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "simrunner", str(folder / "scenario.yaml"),
             "--json", "--low-priority", "--csv", str(folder / "samples.csv"),
             "--repeats", str(request["repeats"]), "--jobs", str(request["jobs"]), *debug,
@@ -348,7 +363,7 @@ class RunManager:
         errors: deque[str] = deque(maxlen=20)
 
         async def follow() -> None:
-            async for line in self._process.stderr:
+            async for line in process.stderr:
                 text = line.decode(errors="replace").strip()
                 if match := _PROGRESS.search(text):
                     run["done"] = int(match[1])
@@ -356,8 +371,11 @@ class RunManager:
                 elif text:
                     errors.append(text)
 
-        output, _ = await asyncio.gather(self._process.stdout.read(), follow())
-        await self._process.wait()
+        try:
+            output, _ = await asyncio.gather(process.stdout.read(), follow())
+            await process.wait()
+        finally:
+            await self._kill(process)
         try:
             result = json.loads(output)
         except ValueError:
@@ -373,19 +391,22 @@ class RunManager:
         )
         return {"status": "done", "summary": result["summary"], "warnings": run["warnings"] + problems}
 
-    async def _kill(self) -> None:
+    @staticmethod
+    async def _kill(process: asyncio.subprocess.Process) -> None:
         """Stop the runner and every run it started; they share a process group."""
-        if self._process and self._process.returncode is None:
+        if process.returncode is None:
             try:
-                os.killpg(self._process.pid, signal.SIGKILL)
+                os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            await self._process.wait()
+            await process.wait()
 
     async def async_cancel(self) -> None:
         """Stop the current run, and wait until its processes are gone."""
+        self._preparing = None
         if self._task and not self._task.done():
-            self._task.cancel()
+            if not self._task.cancelling():  # a second request must not interrupt the clean-up
+                self._task.cancel()
             await asyncio.wait([self._task])
 
     async def async_series(self, run_id: str) -> dict[str, Any]:

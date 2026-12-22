@@ -279,9 +279,14 @@ def _swap(settings: Any, roles: dict[str, str]) -> Any:
         swapped = {key: _swap(item, roles) for key, item in settings.items()}
         return {key: item for key, item in swapped.items() if item is not _GONE}
     if isinstance(settings, (list, tuple)):
-        items = [item for item in (_swap(item, roles) for item in settings) if item is not _GONE]
-        # Several radiators in one zone become the one that is simulated.
-        return [item for index, item in enumerate(items) if item not in items[:index]]
+        items = []
+        for item in settings:
+            swapped = _swap(item, roles)
+            # Several radiators in one zone become the one that is simulated.
+            # Items without an entity stay as they are, repeats included.
+            if swapped is not _GONE and (swapped == item or swapped not in items):
+                items.append(swapped)
+        return items
     if _is_entity(settings):
         return PLACEHOLDERS.get(roles[settings], _GONE)
     return settings

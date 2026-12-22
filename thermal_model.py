@@ -48,6 +48,7 @@ All models expose a common interface:
   .heat_loss_rate       → °C/s to outside
   .net_heat_rate        → °C/s net
   .effective_heater_power → W delivered to air node
+  .delivered_joules     → J the heater gave the room since the model was created
   .extra_state          → dict of model-specific diagnostics
 """
 
@@ -273,6 +274,7 @@ class SimpleThermalModel:
         self.thermal_mass = thermal_mass
         self.thermal_inertia_tau = thermal_inertia_tau
 
+        self.delivered_joules: float = 0.0
         self.temperature: float = initial_temp
         self.external_temperature: float = initial_external_temp
         self.effective_heater_power: float = 0.0
@@ -347,6 +349,7 @@ class SimpleThermalModel:
         else:
             average_power = target
             self.effective_heater_power = target
+        self.delivered_joules += average_power * dt
         # F-06/F-14: apply weather multiplier to effective K before computing loss
         k_eff = self.heat_loss_coeff * self.weather_k_multiplier
         q_loss = k_eff * (self.temperature - self.external_temperature)
@@ -451,6 +454,7 @@ class R2C2ThermalModel:
         self.external_temperature: float = initial_external_temp
         self.solar_irradiance: float = initial_solar   # W/m²
         self.power_setpoint: float = 0.0
+        self.delivered_joules: float = 0.0
         self.effective_heater_power: float = 0.0
 
         # Disturbance inputs (F-05, F-06, F-14) — default to neutral values.
@@ -540,6 +544,7 @@ class R2C2ThermalModel:
     def _euler(self, dt: float) -> None:
         # Heater — instant (no lag in R2C2; use radiator model for lag)
         self.effective_heater_power = self.power_setpoint * self.heater_power_watts
+        self.delivered_joules += self.effective_heater_power * dt
 
         # Solar gain — split between fabric (90%) and air (10%)
         q_solar_total = self.solar_irradiance * self.window_area * self.window_transmittance
@@ -687,6 +692,7 @@ class _RadiatorModel:
     def __init__(self, pipe_delay: float, initial_temp: float) -> None:
         self.pipe_delay = pipe_delay
         self.valve_fraction = 0.0
+        self.delivered_joules = 0.0
         self._pipe = _SupplyPipe(pipe_delay)
         self.t_rad = initial_temp  # radiator starts cold (= room temp)
 
@@ -764,6 +770,7 @@ class _RadiatorModel:
             water.append(temp + (supply * (upstream - temp) - emitted) * scale)
             upstream = temp
         self._water = water
+        self.delivered_joules += q_out * dt
         return q_in, q_out
 
     @property

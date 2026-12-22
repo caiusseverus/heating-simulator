@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 import zipfile
@@ -307,12 +308,19 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
     async def test_stopping_leaves_nothing_behind(self):
         manager = self.runs.RunManager(self.hass)
         before = set(Path("/dev/shm").glob("heating_simulator_*"))
-        run_id = await manager.async_start({**REQUEST, "days": 20, "debug": True})
-        for _ in range(100):
-            await asyncio.sleep(0.1)
-            if manager._process:
-                break
-        process = manager._process
+        processes, create = [], asyncio.create_subprocess_exec
+
+        async def remember(*args, **kwargs):
+            processes.append(await create(*args, **kwargs))
+            return processes[-1]
+
+        with unittest.mock.patch("asyncio.create_subprocess_exec", remember):
+            run_id = await manager.async_start({**REQUEST, "days": 20, "debug": True})
+            for _ in range(100):
+                await asyncio.sleep(0.1)
+                if processes:
+                    break
+        process, = processes
         await asyncio.sleep(3)
         await manager.async_cancel()
         self.assertEqual(manager.runs[0]["status"], "cancelled")
@@ -320,6 +328,86 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((manager._folder / run_id / "debug").exists())
         self.assertIsNone(manager.debug_file(run_id))
         self.assertEqual(set(Path("/dev/shm").glob("heating_simulator_*")), before)
+
+    async def test_only_one_comparison_starts(self):
+        manager = self.runs.RunManager(self.hass)
+        started = await asyncio.gather(*(manager.async_start(REQUEST) for _ in range(3)), return_exceptions=True)
+        self.assertEqual([type(item) for item in started].count(str), 1)
+        self.assertEqual([type(item) for item in started].count(self.runs.RunError), 2)
+        self.assertEqual(len(manager.runs), 1)
+        await manager.async_cancel()
+        # A request that cannot be prepared leaves the way free for the next one.
+        with self.assertRaises(self.runs.RunError):
+            await manager.async_start({**REQUEST, "learning_days": 1})
+        await manager.async_start(REQUEST)
+        await manager.async_cancel()
+
+    async def test_stopping_before_the_runner_starts(self):
+        before = set(Path("/dev/shm").glob("heating_simulator_*"))
+        for place in ("files", "requirements"):
+            with self.subTest(place=place):
+                manager = self.runs.RunManager(self.hass)
+                entered, leave = threading.Event(), threading.Event()
+                make = Path.mkdir
+
+                def slow_mkdir(path, *args, **kwargs):
+                    make(path, *args, **kwargs)
+                    entered.set()
+                    leave.wait(10)
+
+                async def slow_install(*_args):
+                    entered.set()
+                    await asyncio.sleep(10)
+
+                patch = (
+                    unittest.mock.patch.object(Path, "mkdir", slow_mkdir) if place == "files"
+                    else unittest.mock.patch.object(self.runs, "async_process_requirements", slow_install)
+                )
+                with patch:
+                    run_id = await manager.async_start(REQUEST)
+                    await asyncio.to_thread(entered.wait, 10)
+                    stops = [asyncio.create_task(manager.async_cancel()) for _ in range(2)]
+                    await asyncio.sleep(0.1)
+                    leave.set()
+                    await asyncio.wait_for(asyncio.gather(*stops), 10)
+                self.assertEqual(manager.runs[0]["status"], "cancelled")
+                self.assertIn("finished", manager.runs[0])
+                later = self.runs.RunManager(self.hass)
+                await later.async_load()
+                self.assertEqual(later._runs[run_id]["status"], "cancelled")
+                self.assertEqual(set(Path("/dev/shm").glob("heating_simulator_*")), before)
+                await manager.async_delete(run_id)
+                self.assertEqual(manager.runs, [])
+
+    async def test_stopping_while_a_request_is_prepared(self):
+        manager = self.runs.RunManager(self.hass)
+        build = self.runs.build_scenario
+
+        async def slow_build(*args):
+            await asyncio.sleep(0.2)
+            return await build(*args)
+
+        with unittest.mock.patch.object(self.runs, "build_scenario", slow_build):
+            start = asyncio.create_task(manager.async_start(REQUEST))
+            await asyncio.sleep(0.05)
+            await manager.async_cancel()
+            with self.assertRaises(self.runs.RunError):
+                await start
+        self.assertEqual(manager.runs, [])
+
+    async def test_copied_lists_keep_repeated_values(self):
+        thermostats = importlib.import_module("custom_components.heating_simulator.thermostats")
+        roles = {"climate.one": "valve", "climate.two": "valve", "sensor.gone": thermostats.REMOVE}
+        placeholder = thermostats.PLACEHOLDERS["valve"]
+        self.assertEqual(
+            thermostats._swap({
+                "table": [0, 0, 1, 1, 2], "pairs": [[1, 1], [1, 1]], "flags": [1, True],
+                "radiators": ["climate.one", "climate.two", "sensor.gone"],
+                "details": [{"entity": "climate.one"}, {"entity": "climate.two"}],
+            }, roles),
+            {"table": [0, 0, 1, 1, 2], "pairs": [[1, 1], [1, 1]], "flags": [1, True],
+             "radiators": [placeholder], "details": [{"entity": placeholder}]},
+        )
 
 
 if __name__ == "__main__":

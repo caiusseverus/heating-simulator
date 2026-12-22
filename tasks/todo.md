@@ -323,3 +323,18 @@ Scope: review only; no runtime code changed.
 - [x] Option when adding a room and under Configure, for radiator models. Direct valve and switch commands are refused while it is on.
 - [x] Its settings survive a restart. Comparisons leave it out for thermostats that do not use one.
 - [x] Set up a room and a SmartPI thermostat over climate from scratch through the forms, in a temporary Home Assistant.
+
+# Fix the findings of the pull request review (2026-12-22)
+
+- [x] Heat score: each model adds up the heat it delivers (`delivered_joules`), instead of the runner multiplying the final power by the tick.
+- [x] Only one comparison can start, also when requests arrive together.
+- [x] Stopping at any point before the runner starts leaves a finished record that can be deleted, and no files.
+- [x] Copied lists keep repeated values; only entities replaced by the same simulated one are merged.
+- [x] The page ignores chart data that arrives after another result was opened.
+- [x] The last sample is at the requested duration.
+- [x] Also fixed: a second stop request interrupted the clean-up, and a request that was still being prepared could not be stopped.
+
+## Review
+
+- 106 tests pass, 10 of them new. The new run, copy and duration tests fail on the previous code. The page fix was checked with a delayed answer in Node, outside the test suite.
+- Over two simulated days the old heat score was within 0.01% at the default 10-second interval, 0.1% at 60 seconds and 3.4% at 300 seconds, so earlier comparisons at the default interval stand.

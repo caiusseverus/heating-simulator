@@ -115,6 +115,20 @@ class RunTests(unittest.TestCase):
         stored = 1_500_000 * (float(samples[-1]["room_true"]) - float(samples[0]["room_true"])) / 3.6e6
         self.assertAlmostEqual(summaries[0]["energy_kwh"], 50 * (mean_room - 5) * 24 / 1000 + stored, delta=0.1)
 
+    def test_the_last_sample_is_at_the_requested_duration(self):
+        for duration, times in ((75, [0, 60, 75]), (120, [0, 60, 120]), (20, [0, 20])):
+            with self.subTest(duration=duration), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder, "short.yaml")
+                path.write_text(f"base: {ROOT}/simrunner/scenarios/generic_thermostat.yaml\nduration: {duration}\n")
+                done = subprocess.run(
+                    [sys.executable, "-m", "simrunner", str(path), "--csv", f"{folder}/short.csv"],
+                    cwd=ROOT, capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+                with Path(folder, "short.csv").open() as file:
+                    samples = list(csv.DictReader(file))
+                self.assertEqual([float(row["elapsed_s"]) for row in samples], times)
+
     def test_a_trv_heats_to_its_own_target_with_its_opening_degree(self):
         scenario = """
 base: {folder}/generic_thermostat.yaml

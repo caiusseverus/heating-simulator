@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import random
 import re
@@ -109,25 +110,18 @@ async def _add_entry(hass: HomeAssistant, config: dict[str, Any]) -> None:
 
 
 class _Recorder:
-    """Sample the run and accumulate heat delivered to the room."""
+    """Sample the room, its heater and the thermostat."""
 
     def __init__(self, hass: HomeAssistant, climate: str, actuator: str) -> None:
         self._hass = hass
         self._climate = climate
         self._actuator = actuator
-        self._model = hass.data[ROOM_DOMAIN][ROOM_ID].model
+        self._simulator = hass.data[ROOM_DOMAIN][ROOM_ID]
+        self._model = self._simulator.model
         self._room_sensor = _resolve(hass, "{room:temperature}")
-        self._joules = 0.0
+        self._joules_before = self._model.delivered_joules
         self._actuator_changes = 0
         self.rows: list[dict[str, Any]] = []
-
-        step = self._model.step
-
-        def metered_step(dt: float) -> None:
-            step(dt)
-            self._joules += self._model.effective_heater_power * dt
-
-        self._model.step = metered_step
         hass.bus.async_listen(EVENT_STATE_CHANGED, self._count_change)
 
     @callback
@@ -137,6 +131,7 @@ class _Recorder:
             self._actuator_changes += 1
 
     def sample(self, elapsed: float) -> None:
+        self._simulator._advance_to()  # a sample can fall between two updates of the room
         climate = self._hass.states.get(self._climate)
         room = self._hass.states.get(self._room_sensor)
         actuator = self._hass.states.get(self._actuator)
@@ -147,7 +142,7 @@ class _Recorder:
             "room_sensor": room.state,
             "hvac_mode": climate.state,
             "actuator": actuator.state,
-            "energy_kwh": round(self._joules / 3.6e6, 5),
+            "energy_kwh": round((self._model.delivered_joules - self._joules_before) / 3.6e6, 5),
             "actuator_changes": self._actuator_changes,
         })
 
@@ -177,7 +172,8 @@ async def _run(scenario: dict[str, Any], config_dir: str, debug: DebugRecorder |
         moments: list[tuple[float, int, dict[str, Any] | None]] = [
             (seconds(event["at"]), 0, event) for event in scenario.get("events", [])
         ]
-        moments += [(index * interval, 1, None) for index in range(int(duration / interval) + 1)]
+        samples = [index * interval for index in range(math.ceil(duration / interval))] + [duration]
+        moments += [(at, 1, None) for at in samples]
         moments.sort(key=lambda moment: moment[:2])
 
         loop = asyncio.get_running_loop()

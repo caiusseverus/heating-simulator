@@ -420,8 +420,10 @@ class HeatingSimulatorPanel extends HTMLElement {
     this.day = "";
     this.showList();
     if (this.runs.find((run) => run.id === id).status === "done") {
-      try { this.series = await this.call("series", { run_id: id }); } catch { this.series = null; }
-      if (this.selected !== id) return;
+      let series = null;
+      try { series = await this.call("series", { run_id: id }); } catch { /* shown without charts */ }
+      if (this.selected !== id) return; // another result was opened meanwhile
+      this.series = series;
     }
     this.showResult();
     this.result.scrollIntoView({ behavior: "smooth", block: "start" });
