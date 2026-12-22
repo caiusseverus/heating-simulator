@@ -311,9 +311,15 @@ Scope: review only; no runtime code changed.
   - Checked with the owner's Living Room and Dining Room settings (two TRVs), with Versatile Thermostat 13 and SmartPI: the valve holds the degree that was sent.
 - [x] Try that copy on the owner's server. The TRV worked, and "Main Bedroom Testing" can now be copied by name.
   - Fault found: SmartPI's boiler water sensor was given the room temperature, so SmartPI held the valve open and did not learn. It now gets the simulated flow temperature, and `get_options` lists the entities of plugin settings too.
-- [ ] Repeat the Living Room comparison on the owner's server with that fix.
+- [x] Repeat the Living Room comparison on the owner's server with that fix: water at 70 °C, and SmartPI learned.
 
 ## Review
 
 - Every example in the guide was run against a temporary Home Assistant with SmartPI, through its REST API.
 - On the owner's server, through ha-mcp, SmartPI defaults ran and could be read. It showed these faults, now fixed: plugins unrelated to the algorithm were copied (a dashboard stopped the run), a plugin entry with the same name made a thermostat ambiguous, a "last seen" sensor was taken for the room temperature, the suggested wait was too long, and SmartPI field names differ by version.
+
+# Simulated TRV for rooms in Home Assistant
+
+- [x] Option when adding a room and under Configure, for radiator models. Direct valve and switch commands are refused while it is on.
+- [x] Its settings survive a restart. Comparisons leave it out for thermostats that do not use one.
+- [x] Set up a room and a SmartPI thermostat over climate from scratch through the forms, in a temporary Home Assistant.

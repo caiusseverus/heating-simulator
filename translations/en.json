@@ -17,7 +17,11 @@
           "building": "Building",
           "heating": "Heating",
           "initial_temperature": "Initial room temperature (°C)",
-          "ext_temp_profile_enabled": "Outdoor temperature varies over the day"
+          "ext_temp_profile_enabled": "Outdoor temperature varies over the day",
+          "simulate_trv": "Simulate a TRV (climate entity, opening and closing degree)"
+        },
+        "data_description": {
+          "simulate_trv": "For thermostats that control a TRV, such as a Versatile Thermostat over climate with direct valve control. The TRV then sets the valve, so the valve position and heater switch cannot be used directly."
         }
       },
       "custom": {
@@ -85,12 +89,14 @@
           "c_room_rad": "Room thermal mass (J/°C)",
           "calib_a": "Calibration: heating rate a (°C/min) — leave 0 to skip",
           "calib_tau": "Calibration: cooling time constant τ (minutes) — leave 0 to skip",
-          "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip"
+          "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip",
+          "simulate_trv": "Simulate a TRV (climate entity, opening and closing degree)"
         },
         "data_description": {
           "valve_characteristic": "linear: flow proportional to valve opening. quick_opening: ~80% of maximum flow at 10–15% opening, matching typical TRV behaviour.",
           "flow_rate_max_kg_s": "Water mass flow at 100% valve opening. A 1.25 kW radiator with a 20 K design supply–return drop needs about 0.015 kg/s.",
-          "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic."
+          "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic.",
+          "simulate_trv": "For thermostats that control a TRV, such as a Versatile Thermostat over climate with direct valve control. The TRV then sets the valve, so the valve position and heater switch cannot be used directly."
         }
       },
       "model_r2c2_radiator": {
@@ -117,18 +123,21 @@
           "solar_irradiance_entity": "Solar irradiance entity (optional)",
           "solar_irradiance_fixed": "Fixed solar irradiance (W/m²)",
           "calib_tau": "Calibration: cooling time constant τ (minutes) — leave 0 to skip",
-          "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip"
+          "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip",
+          "simulate_trv": "Simulate a TRV (climate entity, opening and closing degree)"
         },
         "data_description": {
           "flow_rate_max_kg_s": "Water mass flow at 100% valve opening. A 1.25 kW radiator with a 20 K design supply–return drop needs about 0.015 kg/s.",
-          "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic."
+          "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic.",
+          "simulate_trv": "For thermostats that control a TRV, such as a Versatile Thermostat over climate with direct valve control. The TRV then sets the valve, so the valve position and heater switch cannot be used directly."
         }
       }
     },
     "error": {
       "cooling_tau_out_of_range": "With the other room settings, the cooling time constant must be between {min_tau} and {max_tau} minutes. Adjust it, or change the thermal masses or infiltration resistance.",
       "invalid_valve_curve": "Enter comma-separated position:flow pairs from 0:0 to 100:100. Use percentages from 0 to 100, with strictly increasing positions and flow that stays the same or increases.",
-      "unsuitable_profile": "That heating cannot keep this building warm. Choose another combination."
+      "unsuitable_profile": "That heating cannot keep this building warm. Choose another combination.",
+      "trv_needs_water": "A TRV needs water heating. Choose another heating type, or leave the TRV out."
     }
   },
   "options": {
@@ -165,11 +174,13 @@
           "valve_curve": "Custom valve flow curve (optional)",
           "calib_a": "Calibration: heating rate a (°C/min) — leave 0 to skip",
           "calib_tau": "Calibration: cooling time constant τ (minutes) — leave 0 to skip",
-          "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip"
+          "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip",
+          "simulate_trv": "Simulate a TRV (climate entity, opening and closing degree)"
         },
         "data_description": {
           "flow_rate_max_kg_s": "Water mass flow at 100% valve opening. A 1.25 kW radiator with a 20 K design supply–return drop needs about 0.015 kg/s.",
-          "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic."
+          "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic.",
+          "simulate_trv": "For thermostats that control a TRV, such as a Versatile Thermostat over climate with direct valve control. The TRV then sets the valve, so the valve position and heater switch cannot be used directly."
         }
       },
       "compensation": {

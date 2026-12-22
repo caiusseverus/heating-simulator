@@ -4,17 +4,27 @@ Heating Simulator runs real thermostat integrations against a simulated room, mu
 
 ## Calling the actions
 
-All actions are in the `heating_simulator` domain and need an administrator account.
+All actions are in the `heating_simulator` domain and need an administrator account. They exist only while Home Assistant has at least one simulated room. If they are missing, ask the owner to add one under **Settings → Devices & Services**.
 
-- **ha-mcp:** `ha_call_service(domain="heating_simulator", service="get_options", return_response=True)`. The answer is in `service_response`.
-- **Home Assistant's own MCP server:** `call_action(action="heating_simulator.get_options")`.
+**ha-mcp:** put the action's fields in `data`. The answer is in `service_response`.
+
+```python
+ha_call_service(domain="heating_simulator", service="get_comparison", data={"wait": 20}, return_response=True)
+```
+
+- Leave out `return_response` for `stop_comparison` and `delete_comparison`, which return nothing.
+- `ha_list_services(domain="heating_simulator", detail_level="full")` lists every field.
+- `ha_call_service` is not available in ha-mcp's Read Only Mode, even for actions that only read.
+
+**Home Assistant's own MCP server:** `call_action(action="heating_simulator.get_comparison", data={"wait": 20})`.
 
 | Action | Use |
 |---|---|
-| `get_options` | See buildings, heating types, rooms, thermostats and defaults |
+| `get_agent_guide` | Get this guide |
+| `get_options` | See buildings, heating types, rooms, thermostats and defaults. A long answer if there are many thermostats, so call it once. |
 | `start_comparison` | Start a test. Returns `run_id` at once. |
 | `get_comparison` | Get progress and scores |
-| `get_samples` | Get temperatures, actuator and energy over time |
+| `get_samples` | After the run, get temperatures, actuator and energy over time |
 | `get_debug_values` | Get internal values over time, such as SmartPI's diagnostics |
 | `search_debug_log` | Search the integrations' debug log |
 | `list_comparisons`, `stop_comparison`, `delete_comparison` | Manage runs |
@@ -49,9 +59,20 @@ Where `run_id` is optional, leaving it out means the newest run.
 - `generic`: Home Assistant's generic thermostat
 - the entity ID or name of an existing thermostat, to copy its settings. Learned values are not copied.
 
+To test a change to a real thermostat, copy it twice and change one:
+
+```json
+{"thermostats": [
+  {"use": "climate.living_room", "name": "As it is"},
+  {"use": "climate.living_room", "name": "Fewer valve moves", "changes": {"auto_regulation_dtemp": 3, "auto_regulation_periode_min": 1}}
+]}
+```
+
+Its current settings, with the names to use in `changes`, are in `get_options` under `existing`. The room is a standard one unless you choose `building`, `heating` or `room`, so pick the closest to the real room. Nothing is written back: changing the real thermostat is the owner's decision.
+
 `changes` applies a setting wherever the thermostat keeps it. To change it in one integration only, nest it: `{"vtherm_smartpi": {"smart_pi_deadband": 0.1}}`.
 
-For a copied thermostat, `get_options` shows the role chosen for each entity: `room`, `outdoor`, `water` (flow temperature), `switch`, `valve`, `trv`, `trv_opening`, `trv_closing` or `remove`. Correct one with `"roles": {"sensor.example": "outdoor"}`.
+For a copied thermostat, `get_options` shows the role chosen for each entity: `room`, `outdoor`, `water` (flow temperature), `switch`, `valve`, `trv`, `trv_opening`, `trv_closing` or `remove`. Correct one with `"roles": {"sensor.example": "outdoor"}`. Check `water` in particular: SmartPI does not learn if that sensor gives a wrong temperature.
 
 ## Comparing code versions
 
@@ -71,7 +92,7 @@ If you have a shell and the code, the [command-line runner](https://github.com/c
 ## Choosing conditions
 
 - `building` and `heating` select a profile. `room` copies a simulated room instead.
-- `room_changes` changes simulator settings, for example `{"sensor_noise_std_dev": 0.05, "sensor_quantisation": 0.1}` for a rougher sensor.
+- `room_changes` changes [simulator settings](https://github.com/caiusseverus/heating-simulator/blob/dev/docs/configuration.md), for example `{"sensor_noise_std_dev": 0.05, "sensor_quantisation": 0.1}` for a rougher sensor.
 - `comfort`, `setback`, `warm_from` and `warm_until` set a daily schedule.
 - `targets` replaces the schedule, for step tests: `[{"hour": 6, "temperature": 20}, {"hour": 30, "temperature": 21}]`. The room starts at `setback`.
 - `outdoor_mean` and `outdoor_swing` set the weather.
@@ -82,7 +103,7 @@ Check a change in several rooms before calling it an improvement, for example `v
 
 ## Reading scores
 
-Each score has `mean`, `min` and `max` over the repeats.
+Each score has `mean`, `min` and `max` over the repeats. Scores cover only the days after `learning_days`. For daily energy or movements, divide by `days` minus `learning_days`.
 
 | Score | Meaning | Better |
 |---|---|---|
@@ -129,6 +150,6 @@ Hours count from the start of the run, at midnight. `room_true` is the real room
 
 - Results are for a modelled room. Confirm an important finding on a real one.
 - Window, motion, power, presence and central boiler features are switched off in copies.
-- A Versatile Thermostat of type `over_climate` can be copied only if it sets the valve directly (`auto_regulation_valve`, as for a Sonoff TRVZB). It gets a simulated TRV: the `actuator` column is the real valve position, and several TRVs in a room become one. The TRV reads the true room temperature, without the warmth a real one picks up from its radiator.
+- A Versatile Thermostat of type `over_climate` can be copied only if it sets the valve directly (`auto_regulation_valve`, as for a Sonoff TRVZB). If the owner has none, they can [set one up on a simulated TRV](https://github.com/caiusseverus/heating-simulator/blob/dev/docs/usage-examples.md#versatile-thermostat-over-climate-with-direct-valve-control). The copy gets a simulated TRV: the `actuator` column is the real valve position, and several TRVs in a room become one. The TRV's own temperature reading does not affect the valve, because Versatile Thermostat sends both the opening and the closing degree.
 - A run can use much of a small computer. Prefer fewer, well-chosen runs, and keep `jobs` at its default unless the owner agrees.
 - The newest 30 comparisons are kept. Delete only those you started.

@@ -1,6 +1,6 @@
 # Entity Reference
 
-All entities use the integration name as a prefix (e.g. `sensor.heating_sim_room_temperature` if the entry is named "Heating Sim").
+All entities use the integration name as a prefix (e.g. `sensor.heating_sim_room_temperature` if the entry is named "Heating Sim"). Home Assistant sets these IDs when it first adds an entity, so an older installation may differ.
 
 ---
 
@@ -68,7 +68,7 @@ The `steady_state_temperature` entity includes the following attributes:
 | `sensor.*_applied_flow_temperature` | Supply temperature applied to the radiator | °C |
 | `sensor.*_radiator_heat_input` | Water-side heat input, negative when cooler supply water removes heat | W |
 | `sensor.*_radiator_heat_output` | Q_out: heat emitted by the radiator to the room | W |
-| `sensor.*_radiator_return_temperature` | Water temperature at the radiator outlet | °C |
+| `sensor.*_return_temperature` | Water temperature at the radiator outlet | °C |
 
 `sensor.*_radiator_heat_output` includes additional attributes:
 
@@ -99,12 +99,24 @@ These entities allow you to drive the simulation and override parameters.
 
 | Entity | Description | Range | Unit |
 |---|---|---|---|
-| `number.*_heater_power_input` | Heater power or valve position input, for modulating controllers. Labelled "Valve Position" for radiator models. | 0–100 | % |
+| `number.*_heater_power_input` | Heater power, for modulating controllers. Simple and R2C2 models. | 0–100 | % |
+| `number.*_valve_position` | Valve position, for modulating controllers. Radiator models. | 0–100 | % |
 | `number.*_external_temperature_override` | Live external temperature. A later update from a bound entity takes over. Unavailable while the daily temperature profile is enabled. | −30 to 50 | °C |
 
 ---
 
-### R2C2 model (additional)
+### With wind or rain sensitivity
+
+Each appears only if its [sensitivity](configuration.md#wind-and-rain-effects-f-06-f-14) is above 0.
+
+| Entity | Description | Range | Unit |
+|---|---|---|---|
+| `number.*_wind_speed` | Live wind speed | 0–50 | m/s |
+| `number.*_rain_intensity` | Live rain intensity, from dry to heavy | 0–1 | — |
+
+---
+
+### R2C2 and R2C2 + Radiator models (additional)
 
 | Entity | Description | Range | Unit |
 |---|---|---|---|
@@ -128,6 +140,20 @@ These entities allow you to drive the simulation and override parameters.
 | Entity | Description |
 |---|---|
 | `switch.*_heater_switch_pwm` | On/off heater control, for on/off and PWM thermostats. It sets the same input as the number entity to 100% or 0%, and the most recent command to either applies. |
+
+---
+
+## Simulated TRV
+
+For rooms with a radiator or underfloor heating, when **Simulate a TRV** is on. It is for thermostats that control a TRV, such as a [Versatile Thermostat over climate](usage-examples.md#versatile-thermostat-over-climate-with-direct-valve-control).
+
+| Entity | Description | Range | Unit |
+|---|---|---|---|
+| `climate.*_trv` | The TRV's own thermostat, heat or off | 4–35 | °C |
+| `number.*_trv_opening_degree` | Valve position while the TRV calls for heat | 0–100 | % |
+| `number.*_trv_closing_degree` | How far the valve closes otherwise. 100% is shut. | 0–100 | % |
+
+The TRV then sets the valve, so `number.*_valve_position` and the heater switch only show its state and refuse commands. See [how it behaves](simrunner.md#simulated-trv).
 
 ---
 

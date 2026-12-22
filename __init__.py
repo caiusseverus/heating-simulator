@@ -552,6 +552,8 @@ class HeatingSimulator:
                 self._weather_profile.rain_intensity_fraction = max(
                     0.0, min(1.0, float(sim_state["rain_intensity_fraction"]))
                 )
+            if self.trv is not None and isinstance(saved_trv := sim_state.get("trv"), dict):
+                self.trv.restore(saved_trv)
             self._snapshot_restored = True
             _LOGGER.debug("Restored persisted simulator snapshot for %s", self.entry.entry_id)
         except (TypeError, ValueError) as exc:
@@ -883,6 +885,15 @@ class HeatingSimulator:
             setattr(self.trv, name, value)
         if not self._move_trv_valve():
             self._notify_control_listeners()
+            self._schedule_state_save()
+
+    def check_direct_control(self) -> None:
+        """Refuse a command to the valve while the TRV sets it, because the TRV would undo it."""
+        if self.trv is not None:
+            raise ServiceValidationError(
+                "The simulated TRV sets this valve. Use its climate entity and its opening and closing degrees, "
+                "or turn off the TRV under Configure"
+            )
 
     def _move_trv_valve(self) -> bool:
         position = self.trv.position(self.model.temperature)
@@ -953,6 +964,8 @@ class HeatingSimulator:
         }
         if self.compensation is not None:
             snapshot["sim"]["room_target_temperature"] = self.room_target_temperature
+        if self.trv is not None:
+            snapshot["sim"]["trv"] = vars(self.trv).copy()
         if self.compensation_enabled:
             # Derived automatic output must not become the restored manual input.
             snapshot["model"]["flow_temperature"] = self._manual_flow_temperature

@@ -118,6 +118,16 @@ class SavedInputTests(unittest.TestCase):
 
 
 class SaveScheduleTests(unittest.TestCase):
+    def test_the_trv_keeps_its_settings(self):
+        from trv import Trv
+
+        before = make_simulator()
+        before.trv = Trv(on=True, target=21.5, opening=35.0, closing=65.0, calling=True)
+        after = make_simulator(stored=before._snapshot())
+        after.trv = Trv()
+        asyncio.run(after.async_restore_persisted_state())
+        self.assertEqual(after.trv, before.trv)
+
     def test_repeated_requests_do_not_postpone_the_pending_save(self):
         sim = make_simulator()
         for temperature in (19.0, 20.0, 21.0):

@@ -229,7 +229,7 @@ get_comparison:
       selector:
         text:
     wait:
-      description: Wait up to this many seconds for it to finish. Default 0, at most 50.
+      description: Wait up to this many seconds for it to finish. Default 0, at most 50. Use 20 through ha-mcp, which gives up on longer waits.
       required: false
       selector:
         number: {min: 0, max: 50, step: 1, mode: box}
@@ -328,7 +328,7 @@ get_debug_values:
     fields:
       description: Names of the values to return.
       required: false
-      example: '["debug.u_ff", "debug.u_pi", "debug.learn_last_reason"]'
+      example: '["live.power.ff_percent", "live.power.pi_percent", "live.learning.last_reason"]'
       selector:
         object:
     only_changes:

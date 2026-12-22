@@ -76,7 +76,7 @@ Two comparisons are included: `compare_generic_tolerance.yaml` and `compare_smar
 | `thermostat.entity` | Climate entity. Needed only if there is more than one. |
 | `events` | Actions to call, each with `at`, `action` and `data`. The target defaults to the thermostat. |
 
-`{room:KEY}` stands for a simulator entity, such as `{room:temperature}`, `{room:external_temp}`, `{room:heater_switch}` or `{room:power_input}`.
+`{room:KEY}` stands for a simulator entity, such as `{room:temperature}`, `{room:external_temp}`, `{room:heater_switch}` or `{room:power_input}`. Rooms with a radiator or underfloor heating also have `{room:flow_temperature}`, for a thermostat that reads the boiler's water temperature.
 
 Use a changing outdoor temperature with Versatile Thermostat. A constant one sends no updates, so its safety mode takes over after `safety_delay_min`.
 
@@ -88,14 +88,13 @@ room:
   heating: boiler_radiator
 ```
 
-
 ### Simulated TRV
 
-With `simulate_trv: true` in `room`, the room gets a radiator valve with its own thermostat, like a Sonoff TRVZB: `{room:trv}` (climate), `{room:trv_opening}` and `{room:trv_closing}` (numbers). Use them for a Versatile Thermostat of type `over_climate` with direct valve control, and `{room:power_input}`, the resulting valve position, as the actuator.
+With `simulate_trv: true` in `room`, or **Simulate a TRV** turned on for a room in Home Assistant, the room gets a radiator valve with its own thermostat, like a Sonoff TRVZB: `{room:trv}` (climate), `{room:trv_opening}` and `{room:trv_closing}` (numbers). Use them for a Versatile Thermostat of type `over_climate` with direct valve control, and `{room:power_input}`, the resulting valve position, as the actuator.
 
 The opening degree applies while the TRV calls for heat: from 0.2 °C below its target until it reaches it. The closing degree applies otherwise, and when the TRV is off. It counts from the open end, so 100% is shut. Versatile Thermostat sends both, adding up to 100%, so the valve stays where it was put whatever the TRV wants. Without a closing degree, the valve shuts whenever the TRV is satisfied.
 
-The TRV reads the true room temperature. A real one is warmed by its radiator, and delays commands to save its battery.
+The TRV's own reading is the model's exact air temperature, as if a perfect external sensor were linked to it. This has no effect on the valve when Versatile Thermostat sends both degrees. Versatile Thermostat itself uses the room's ordinary temperature sensor, with any lag, noise or rounding you set. A real TRV can also respond late to save its battery, which is not simulated.
 
 ## Results
 

@@ -148,6 +148,21 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(thermostats.CopyError, "does not set its valve directly"):
                 await thermostats.prepare(self.hass, {"source": "existing", "id": "dining"}, False)
 
+    async def test_a_copied_room_leaves_its_trv_out_for_other_thermostats(self):
+        from types import MappingProxyType
+        from homeassistant.config_entries import SOURCE_USER, ConfigEntry
+
+        profiles = importlib.import_module("custom_components.heating_simulator.profiles")
+        room = ConfigEntry(
+            domain="heating_simulator", title="Room", version=2, minor_version=1, source=SOURCE_USER, options={},
+            data={**profiles.room_config("flat", "boiler_radiator"), "simulate_trv": True},
+            unique_id=None, discovery_keys=MappingProxyType({}), subentries_data=None,
+        )
+        self.hass.config_entries._entries[room.entry_id] = room
+        scenario, _ = await self.runs.build_scenario(self.hass, {**REQUEST, "room": {"entry_id": room.entry_id}})
+        self.assertFalse(scenario["room"]["simulate_trv"])
+        self.assertNotIn("room", scenario["variants"]["Default"])
+
     async def test_plugin_sensors_are_not_taken_for_the_room(self):
         thermostats = importlib.import_module("custom_components.heating_simulator.thermostats")
         thermostat = self.add_over_climate()

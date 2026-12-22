@@ -121,6 +121,7 @@ class PowerInputNumber(_BaseNumber):
             self._sim.set_linear_power(restored)
 
     async def async_set_native_value(self, value: float) -> None:
+        self._sim.check_direct_control()
         self._sim.set_linear_power(value)
 
 

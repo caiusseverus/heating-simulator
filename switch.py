@@ -62,9 +62,11 @@ class HeaterSwitch(SwitchEntity):
         return self._simulator.pwm_on
 
     async def async_turn_on(self, **kwargs) -> None:
+        self._simulator.check_direct_control()
         self._simulator.set_pwm_switch(True)
 
     async def async_turn_off(self, **kwargs) -> None:
+        self._simulator.check_direct_control()
         self._simulator.set_pwm_switch(False)
 
     @property

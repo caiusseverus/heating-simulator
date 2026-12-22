@@ -73,6 +73,7 @@ from .const import (
     CONF_PIPE_DELAY,
     CONF_VALVE_CHARACTERISTIC,
     CONF_VALVE_CURVE,
+    CONF_SIMULATE_TRV,
     VALVE_CHAR_LINEAR,
     VALVE_CHAR_QUICK_OPENING,
     # calibration
@@ -275,6 +276,7 @@ STEP_RADIATOR_SCHEMA = vol.Schema({
         [VALVE_CHAR_LINEAR, VALVE_CHAR_QUICK_OPENING]
     ),
     vol.Optional(CONF_VALVE_CURVE): str,
+    vol.Required(CONF_SIMULATE_TRV, default=False): bool,
     vol.Optional(CONF_CALIB_A,   default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
     vol.Optional(CONF_CALIB_TAU, default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=100000)),
     vol.Optional(CONF_CALIB_B,   default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
@@ -308,6 +310,7 @@ STEP_R2C2_RADIATOR_SCHEMA = vol.Schema({
         [VALVE_CHAR_LINEAR, VALVE_CHAR_QUICK_OPENING]
     ),
     vol.Optional(CONF_VALVE_CURVE): str,
+    vol.Required(CONF_SIMULATE_TRV, default=False): bool,
     # Room (R2C2)
     vol.Required(CONF_C_AIR, default=DEFAULT_C_AIR): vol.All(
         vol.Coerce(float), vol.Range(min=1000, max=2_000_000)
@@ -450,6 +453,7 @@ def _radiator_model_schema(cfg: dict) -> vol.Schema:
             [VALVE_CHAR_LINEAR, VALVE_CHAR_QUICK_OPENING]
         ),
         vol.Optional(CONF_VALVE_CURVE): str,
+        vol.Required(CONF_SIMULATE_TRV, default=bool(_g(cfg, CONF_SIMULATE_TRV, False))): bool,
         vol.Optional(CONF_CALIB_A,   default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
         vol.Optional(CONF_CALIB_TAU, default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=100000)),
         vol.Optional(CONF_CALIB_B,   default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
@@ -487,6 +491,7 @@ def _r2c2_radiator_model_schema(cfg: dict) -> vol.Schema:
             [VALVE_CHAR_LINEAR, VALVE_CHAR_QUICK_OPENING]
         ),
         vol.Optional(CONF_VALVE_CURVE): str,
+        vol.Required(CONF_SIMULATE_TRV, default=bool(_g(cfg, CONF_SIMULATE_TRV, False))): bool,
         # Room (R2C2)
         vol.Required(CONF_C_AIR, default=float(_g(cfg, CONF_C_AIR, DEFAULT_C_AIR))): vol.All(
             vol.Coerce(float), vol.Range(min=1000, max=2_000_000)
@@ -716,7 +721,9 @@ class HeatingSimulatorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except profiles.ProfileError:
                 errors["base"] = "unsuitable_profile"
             else:
-                return self.async_create_entry(title=settings["name"], data={**room, **settings})
+                if not settings[CONF_SIMULATE_TRV] or room[CONF_MODEL_TYPE] in (MODEL_RADIATOR, MODEL_R2C2_RADIATOR):
+                    return self.async_create_entry(title=settings["name"], data={**room, **settings})
+                errors["base"] = "trv_needs_water"
         schema = vol.Schema({
             vol.Required("name", default="Simulated Room"): str,
             vol.Required("building", default="filled_cavity_semi"): vol.In(
@@ -727,6 +734,7 @@ class HeatingSimulatorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
             vol.Required(CONF_INITIAL_TEMP, default=DEFAULT_INITIAL_TEMP): vol.Coerce(float),
             vol.Required(CONF_EXT_TEMP_PROFILE_ENABLED, default=True): bool,
+            vol.Required(CONF_SIMULATE_TRV, default=False): bool,
         })
         return self.async_show_form(
             step_id="profile", data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors

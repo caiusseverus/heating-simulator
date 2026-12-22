@@ -118,6 +118,8 @@ def _room(hass: HomeAssistant, request: dict[str, Any]) -> dict[str, Any]:
         CONF_EXT_TEMP_BASE: request["outdoor_mean"],
         CONF_EXT_TEMP_AMPLITUDE: request["outdoor_swing"] / 2,
         **request.get("room_changes", {}),
+        # Given only to the thermostats that control one. It would override the others.
+        const.CONF_SIMULATE_TRV: False,
     }
 
 
@@ -143,7 +145,7 @@ async def build_scenario(hass: HomeAssistant, request: dict[str, Any]) -> tuple[
     room = _room(hass, request)
     electric = room.get(CONF_MODEL_TYPE, MODEL_SIMPLE) in (MODEL_SIMPLE, MODEL_R2C2)
     variants = {}
-    known = {value for name, value in vars(const).items() if name.startswith("CONF_")}
+    known = {value for name, value in vars(const).items() if name.startswith("CONF_")} - {const.CONF_SIMULATE_TRV}
     warnings = [
         f"Room: “{key}” is not a simulator setting. It has no effect."
         for key in request.get("room_changes", {}) if key not in known

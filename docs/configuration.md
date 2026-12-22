@@ -5,7 +5,14 @@ All configuration is done through the Home Assistant UI:
 - **Initial setup:** Settings → Devices & Services → Add Integration → Heating Simulator
 - **Reconfigure:** Settings → Devices & Services → Heating Simulator → Configure
 
-The config flow is two-step: step 1 collects shared settings (including model selection), step 2 shows the parameters specific to the chosen model, plus sensor imperfection and disturbance options.
+Setup offers two routes:
+
+- **Building and heating type:** a [ready-made room](room-profiles.md), with every parameter calculated for you.
+- **Your own settings:** first the shared settings, including the model, then that model's parameters with sensor imperfection and disturbances.
+
+**Configure** opens a menu of the same settings. The model itself cannot be changed after setup.
+
+The names below, such as `sensor_noise_std_dev`, also work in the `room` section of a [scenario file](simrunner.md) and in the `room_changes` of a [comparison](agent-guide.md).
 
 ---
 
@@ -326,6 +333,17 @@ automatic mode is active, it owns the supply temperature and the manual
 **Flow Temperature Override** and bound flow-temperature input are inactive.
 Valve control remains independent.
 
+In scenario files and `room_changes`, the settings are named:
+
+| Key | Setting | Default |
+|---|---|---|
+| `compensation_mode` | `disabled`, `weather`, `load` or `combined` | `disabled` |
+| `weather_coefficient` | Weather coefficient | 1.4 |
+| `load_coefficient` | Load coefficient | 8 |
+| `load_base_temperature` | Holding flow temperature | 40 °C |
+| `compensation_min_flow_temperature` | Lowest supply temperature | 25 °C |
+| `compensation_max_flow_temperature` | Highest supply temperature | 70 °C |
+
 ---
 
 ### `c_radiator`
@@ -460,6 +478,14 @@ A warm radiator can continue releasing stored heat after flow stops.
 
 ---
 
+### `simulate_trv`
+
+Adds a [simulated TRV](entities.md#simulated-trv) to the room: a climate entity, and opening and closing degrees like those of a Sonoff TRVZB. Radiator models only, including underfloor heating.
+
+**Default:** off. Comparisons ignore this setting, and add a TRV for each thermostat that needs one.
+
+---
+
 ## R2C2 + Radiator Parameters
 
 This model uses all parameters from the Wet Radiator and R2C2 sections above, with two exceptions:
@@ -493,7 +519,7 @@ The primary room temperature sensor (`sensor.*_room_temperature`) includes an op
 
 All stages are disabled at their default values of 0, preserving backwards-compatible behaviour.
 
-A companion entity `sensor.*_true_room_temperature` always reports the raw model value before any pipeline stage.
+A companion entity `sensor.*_room_temperature_true` always reports the raw model value before any pipeline stage.
 
 ### Pipeline stages (applied in order)
 
@@ -536,7 +562,7 @@ Gaussian white noise added to the reported value on every tick. Simulates electr
 - Zigbee TRV: 0.1–0.2 °C σ
 - Budget TRV: 0.3–0.5 °C σ
 
-**Note:** If noise σ is close to half the quantisation step, the reported value may chatter between two adjacent quanta. This is physically realistic but may be surprising. Use `sensor_update_rate` or the Zigbee delta threshold (Stage 6) to suppress it.
+**Note:** If noise σ is close to half the quantisation step, the reported value may chatter between two adjacent quanta. This is physically realistic but may be surprising. Use `sensor_update_rate_s` or the Zigbee delta threshold (Stage 6) to suppress it.
 
 ---
 
@@ -552,7 +578,7 @@ The minimum reportable temperature increment. The reported value is rounded to t
 
 ---
 
-**Stage 5 — Fixed rate limit (`sensor_update_rate`, seconds)**
+**Stage 5 — Fixed rate limit (`sensor_update_rate_s`, seconds)**
 
 Minimum interval between state changes. If the interval since the last reported value has not elapsed, the previous value is re-emitted. Simulates sensors that only transmit at a fixed interval regardless of whether the value has changed.
 
@@ -563,11 +589,11 @@ Minimum interval between state changes. If the interval since the last reported 
 
 **Caution:** When rate-limiting is active and the room changes slowly, the sensor may hold the same value for long periods. Home Assistant state-changed automations will not fire during these silent periods. This intentionally simulates the Zigbee/Z-Wave TRV failure mode.
 
-**Mutual exclusion:** `sensor_update_rate` cannot be used at the same time as the Zigbee parameters (Stage 6). Set it to 0 when using Stage 6.
+**Mutual exclusion:** `sensor_update_rate_s` cannot be used at the same time as the Zigbee parameters (Stage 6). Set it to 0 when using Stage 6.
 
 ---
 
-**Stage 6 — Zigbee-style conditional reporting (`sensor_min_interval`, `sensor_max_interval`, `sensor_delta`)**
+**Stage 6 — Zigbee-style conditional reporting (`sensor_min_interval_s`, `sensor_max_interval_s`, `sensor_delta`)**
 
 Simulates the conditional reporting behaviour of Zigbee and Z-Wave sensors. Three cooperating rules replace the simple fixed rate-limit:
 
@@ -594,7 +620,7 @@ A suppressed reading is not sent to Home Assistant, so the sensor's `last_report
 
 **Rounding convention:** standard half-up rounding (Python `round()`). A true temperature rise of exactly 0.05 °C will reach the next 0.1 °C quantum and cross a 0.05 °C delta threshold; a rise of 0.04 °C will not.
 
-**Mutual exclusion with Stage 5:** `sensor_update_rate` and the Zigbee parameters cannot both be non-zero simultaneously. The options flow enforces this and displays an error if both are set. Set `sensor_update_rate` to 0 when using Zigbee-style reporting.
+**Mutual exclusion with Stage 5:** `sensor_update_rate_s` and the Zigbee parameters cannot both be non-zero simultaneously. The options flow enforces this and displays an error if both are set. Set `sensor_update_rate_s` to 0 when using Zigbee-style reporting.
 
 **State restoration:** After an HA restart or reload, the sensor publishes one fresh reading from the restored simulator. The minimum, maximum and delta rules apply from that report.
 
@@ -623,7 +649,7 @@ The **Smart TRV — Zigbee** preset replaces the earlier "Smart TRV (Zigbee)" pr
 
 ## Disturbances
 
-Disturbances inject realistic time-varying inputs into the simulation. All disturbances are disabled by default (back-compatible). They are configured in step 2 of the options flow.
+Disturbances inject realistic time-varying inputs into the simulation. All disturbances are disabled by default (back-compatible). Set them during setup, or under **Configure → Disturbances**.
 
 ### External Temperature Profile (F-11)
 
@@ -718,11 +744,13 @@ Both effects are disabled at their defaults (coefficients = 0).
 | 5 | Fresh breeze | 8–11 |
 | 7 | Near gale | 13–16 |
 
-**Live updates:** Wind speed and rain intensity can be updated without reloading using the `heating_simulator.set_weather` service call. See [entities.md](entities.md) for the override number entities.
+**Live updates:** Wind speed and rain intensity can be updated without reloading using the `heating_simulator.set_weather` service call. See [entities.md](entities.md#with-wind-or-rain-sensitivity) for the number entities.
 
 ---
 
 ## Services
+
+The actions for running comparisons, such as `start_comparison`, are in the [agent guide](agent-guide.md).
 
 ### `heating_simulator.reset_model`
 

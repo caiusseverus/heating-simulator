@@ -16,7 +16,8 @@ A custom integration providing physics-based room thermal models for testing and
 - **State restoration** — the full simulator state is saved every 30 seconds and on shutdown, then restored on restart
 - **Room profiles** — [seven building types and four kinds of heating](docs/room-profiles.md), calculated from published data
 - **Side-by-side comparisons** — a [sidebar page](docs/page.md) that runs thermostats faster than real time
-- **Automated testing** — [Home Assistant actions](docs/agent-guide.md) that let an agent run comparisons and read scores and debug values
+- **Automated testing** — [Home Assistant actions](docs/agent-guide.md) that let an agent run comparisons and read scores and debug values, for example [through ha-mcp](#testing-with-an-agent)
+- **Simulated TRV** — a climate entity with opening and closing degrees, like a Sonoff TRVZB, for [setting up a Versatile Thermostat over climate](docs/usage-examples.md#versatile-thermostat-over-climate-with-direct-valve-control) without the hardware
 - **Two control inputs** — proportional (0–100% number entity) or PWM (on/off switch)
 
 ---
@@ -43,6 +44,22 @@ To reconfigure without removing the entry: **Settings → Devices & Services →
 
 ---
 
+## Comparing thermostats
+
+Add a simulated room first. **Heating Simulator** then appears in the sidebar for administrators. The [page guide](docs/page.md) explains how to compare default thermostats, copies of your own, or different settings.
+
+Comparisons never control your devices or change your thermostats.
+
+### Testing with an agent
+
+An agent connected to Home Assistant through [ha-mcp](https://github.com/homeassistant-ai/ha-mcp), or Home Assistant's own MCP server, can run the same comparisons. It needs an administrator account, and ha-mcp must not be in Read Only Mode. Ask it, for example:
+
+> Call the Home Assistant action `heating_simulator.get_agent_guide` and follow it. Copy my living room thermostat, and test whether a SmartPI deadband of 0.1 is better than its current setting.
+
+The [guide](docs/agent-guide.md) covers starting a test, reading scores, retrieving SmartPI's debug output and testing another version of the code.
+
+---
+
 ## Quick Configuration
 
 | Setting | What it does |
@@ -63,7 +80,7 @@ For model-specific parameters, calibration, sensor imperfection, and disturbance
 |---|---|
 | [docs/models.md](docs/models.md) | Mathematical models, equations, sizing guidance, behavioural calibration |
 | [docs/configuration.md](docs/configuration.md) | All configuration parameters with descriptions and recommended values |
-| [docs/entities.md](docs/entities.md) | Full entity reference (sensors, numbers, switches) |
+| [docs/entities.md](docs/entities.md) | Full entity reference (sensors, numbers, switches, simulated TRV) |
 | [docs/room-profiles.md](docs/room-profiles.md) | Building and heating types, how they were checked, and their limits |
 | [docs/page.md](docs/page.md) | Comparing thermostats from the sidebar |
 | [docs/agent-guide.md](docs/agent-guide.md) | Running comparisons through Home Assistant actions, for agents and scripts |
