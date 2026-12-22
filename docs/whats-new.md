@@ -1,6 +1,6 @@
 # What's new
 
-## Not yet released
+## Version 1.2.0-beta.1
 
 - **Copy a real room.** Create a simulated room that warms and cools like yours, from the history of an electric heater, a thermometer and an outdoor sensor. It says how far to trust the result, and refuses history that does not add up. [Guide](room-copy.md)
 - **Heater delay in the R2C2 model**, for heaters that are slow to warm up, and **constant extra heat** in every model. Both are off by default.
