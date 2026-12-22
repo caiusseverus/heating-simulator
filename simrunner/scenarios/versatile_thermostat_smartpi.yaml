@@ -1,0 +1,56 @@
+# Versatile Thermostat with the SmartPI plugin driving a radiator valve.
+# Set VTHERM_DIR and SMARTPI_DIR to the two integration folders.
+duration: 1d
+seed: 42
+room:
+  model_type: r2c2_radiator
+  flow_temperature: 55
+  initial_temperature: 17
+  # A constant outdoor temperature sends no updates, which trips VTherm's safety mode.
+  ext_temp_profile_enabled: true
+  update_interval_seconds: 10
+thermostat:
+  actuator: "{room:power_input}"
+  integrations:
+    versatile_thermostat: ${VTHERM_DIR}
+    vtherm_smartpi: ${SMARTPI_DIR}
+  entries:
+    - id: vtherm
+      domain: versatile_thermostat
+      title: VTherm
+      unique_id: vtherm
+      version: 2
+      minor_version: 6
+      data:
+        name: VTherm
+        thermostat_type: thermostat_over_valve
+        temperature_sensor_entity_id: "{room:temperature}"
+        external_temperature_sensor_entity_id: "{room:external_temp}"
+        underlying_entity_ids: ["{room:power_input}"]
+        proportional_function: smartpi
+        cycle_min: 5
+        temp_min: 7
+        temp_max: 30
+        step_temperature: 0.1
+        use_window_feature: false
+        use_motion_feature: false
+        use_power_feature: false
+        use_presence_feature: false
+        use_central_mode: false
+        use_main_central_config: false
+        minimal_activation_delay: 0
+        minimal_deactivation_delay: 0
+        safety_delay_min: 60
+        safety_min_on_percent: 0.5
+        safety_default_on_percent: 0.1
+    # After the thermostat, or SmartPI cannot add its diagnostics sensor.
+    - id: smartpi
+      domain: vtherm_smartpi
+      title: SmartPI defaults
+      unique_id: vtherm_smartpi  # how SmartPI finds the settings for all thermostats
+      data: {}
+events:
+  - {at: 0, action: climate.set_hvac_mode, data: {hvac_mode: heat}}
+  - {at: 0, action: climate.set_temperature, data: {temperature: 18}}
+  - {at: 6h, action: climate.set_temperature, data: {temperature: 21}}
+  - {at: 22h, action: climate.set_temperature, data: {temperature: 18}}

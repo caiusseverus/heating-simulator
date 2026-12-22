@@ -1,11 +1,19 @@
 {
   "domain": "heating_simulator",
   "name": "Heating Simulator",
-  "version": "1.0.0",
-  "documentation": "https://github.com/caiusseverus/heating-simulator",
-  "description": "A thermal heating simulator for testing thermostats and heating control systems.",
+  "after_dependencies": [
+    "frontend",
+    "http",
+    "panel_custom"
+  ],
+  "codeowners": [
+    "@caiusseverus"
+  ],
   "config_flow": true,
+  "description": "A thermal heating simulator for testing thermostats and heating control systems.",
+  "documentation": "https://github.com/caiusseverus/heating-simulator",
   "iot_class": "local_push",
-  "codeowners": ["@caiusseverus"],
-  "requirements": []
+  "issue_tracker": "https://github.com/caiusseverus/heating-simulator/issues",
+  "requirements": [],
+  "version": "1.1.0"
 }

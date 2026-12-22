@@ -1,8 +1,10 @@
 # Usage Examples
 
+These examples run in real time against a simulated room in Home Assistant. To compare thermostats much faster, use the [Heating Simulator page](page.md) or [its actions](agent-guide.md).
+
 ---
 
-## Control Modes
+## Controlling the Heater
 
 ### PWM thermostat (all models)
 
@@ -43,11 +45,43 @@ Observe `sensor.heating_sim_radiator_temperature` to see the thermal lag between
 
 ---
 
+### Versatile Thermostat over climate, with direct valve control
+
+This is the setup used with a TRV such as the Sonoff TRVZB, where Versatile Thermostat sets the opening and closing degrees itself. You do not need a real TRV.
+
+1. Add a simulated room with a building and heating type. Choose a radiator or underfloor heating, and turn on **Simulate a TRV**. For a room you already have, use **Configure → Thermal model parameters**.
+2. For SmartPI, add the **SmartPI** integration if you have not done so.
+3. Add a **Versatile Thermostat** of type **Thermostat over a climate**, and fill in these pages. The entity IDs are for a room named "Sim Lounge".
+
+| Page | Setting | Value |
+|---|---|---|
+| Main attributes | Room temperature sensor | `sensor.sim_lounge_room_temperature` |
+| Main attributes | Outdoor temperature sensor, unless it is in your central configuration | `sensor.sim_lounge_external_temperature` |
+| Underlyings | The device(s) to be controlled | `climate.sim_lounge_trv` |
+| Underlyings | Self-regulation | **Direct control of valve** |
+| Underlyings | Regulation threshold, Regulation minimum period | As you would for a real TRV, for example 3 and 1 |
+| Valve regulation configuration | Opening degree entities | `number.sim_lounge_trv_opening_degree` |
+| Valve regulation configuration | Closing degree entities | `number.sim_lounge_trv_closing_degree` |
+| Valve regulation configuration | Algorithm | SmartPI, or TPI |
+
+4. Complete the pages for TPI, presets and advanced parameters, then choose **All done**.
+5. With SmartPI, reload the new thermostat once from its menu under **Settings → Devices & Services**. Its diagnostics sensor appears after that.
+
+If SmartPI asks for a water temperature sensor, use `sensor.sim_lounge_applied_flow_temperature`.
+
+The thermostat now runs in real time. `number.sim_lounge_valve_position` shows where the valve really is. While the TRV is on the room, that number and the heater switch refuse commands, because the TRV sets the valve.
+
+To test faster than real time, copy this thermostat on the [Heating Simulator page](page.md) or with [its actions](agent-guide.md). [Simulated TRV](simrunner.md#simulated-trv) explains how the valve behaves and how it differs from a real one.
+
+---
+
 ## Automation Examples
 
 ### Weather-compensated flow temperature
 
-Adjust boiler flow temperature based on outdoor conditions. This automation updates the override whenever the outdoor sensor changes:
+For built-in weather compensation, open **Configure → Flow temperature compensation** on either radiator model and select **Weather**. Set the coefficient and supply temperature limits, then check **Applied Flow Temperature** as the simulator's outdoor temperature changes. At 5 °C outdoors, a coefficient of 1.4 requests 51 °C before applying the limits. See the [compensation settings](configuration.md#flow-temperature-compensation) for Load and Combined modes.
+
+To test your own curve from a Home Assistant automation, leave compensation **Disabled**. This example updates the manual override whenever the outdoor sensor changes:
 
 ```yaml
 automation:
@@ -184,7 +218,7 @@ title: Heating Simulator
 entities:
   - entity: sensor.heating_sim_room_temperature
     name: Room temperature (sensor)
-  - entity: sensor.heating_sim_true_room_temperature
+  - entity: sensor.heating_sim_room_temperature_true
     name: True room temperature
   - entity: sensor.heating_sim_fabric_temperature
     name: Fabric (wall) temperature
@@ -218,7 +252,7 @@ title: Temperature history
 entities:
   - entity: sensor.heating_sim_room_temperature
     name: Room (sensor)
-  - entity: sensor.heating_sim_true_room_temperature
+  - entity: sensor.heating_sim_room_temperature_true
     name: Room (true)
   - entity: sensor.heating_sim_fabric_temperature
     name: Fabric
@@ -235,14 +269,14 @@ hours_to_show: 6
 
 ### 1. Validate a hysteresis thermostat
 
-1. Use the **Simple** model, `pwm` control mode.
+1. Use the **Simple** model.
 2. Configure `climate.generic_thermostat` pointing at `switch.*_heater_switch_pwm` and `sensor.*_room_temperature`.
 3. Set `update_interval_seconds = 1` for fast feedback.
 4. Observe the switching pattern and temperature band.
 
 ### 2. Tune a PID controller
 
-1. Use the **Wet Radiator** model, `linear` control mode.
+1. Use the **Wet Radiator** model.
 2. Drive `number.*_valve_position` from your PID output.
 3. Start with `preset: cold_start`, set a comfort setpoint, and observe the step response.
 4. Tune PID gains to minimise overshoot and settling time.
@@ -254,15 +288,15 @@ hours_to_show: 6
 2. Set `flow_temperature = 40` (low temperature heat pump).
 3. Size `k_radiator` for your actual radiators (remember: output at ΔT20 is ~28% of nameplate).
 4. Compare room warm-up time and peak output against a 70 °C boiler scenario.
-5. Test weather-compensated flow temperature using the automation example above.
+5. Enable **Weather** compensation and use **Applied Flow Temperature** to compare how the radiator responds at different outdoor temperatures.
 
 ### 4. Test sensor quality impact
 
 1. Use any model.
 2. Configure your thermostat to use `sensor.*_room_temperature` (degraded).
-3. Monitor both `sensor.*_room_temperature` and `sensor.*_true_room_temperature`.
+3. Monitor both `sensor.*_room_temperature` and `sensor.*_room_temperature_true`.
 4. Apply sensor presets (Budget TRV, Zigbee TRV) and observe the impact on control quality.
-5. Increase sensor noise and observe chattering; apply `sensor_update_rate` to suppress it.
+5. Increase sensor noise and observe chattering; apply `sensor_update_rate_s` to suppress it.
 
 ### 5. Quantify solar gain benefit
 

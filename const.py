@@ -6,11 +6,11 @@ DOMAIN = "heating_simulator"
 # Config entry keys — shared
 # ---------------------------------------------------------------------------
 CONF_MODEL_TYPE = "model_type"
-CONF_CONTROL_MODE = "control_mode"
 CONF_INITIAL_TEMP = "initial_temperature"
 CONF_EXTERNAL_TEMP = "external_temperature_entity"
 CONF_EXTERNAL_TEMP_FIXED = "external_temperature_fixed"
 CONF_UPDATE_INTERVAL = "update_interval_seconds"
+CONF_SIMULATE_TRV = "simulate_trv"  # radiator models only in the forms
 
 # ---------------------------------------------------------------------------
 # Config keys — Simple (R1C1) model
@@ -48,10 +48,43 @@ CONF_HEAT_LOSS_COEFF_RAD = "heat_loss_coefficient_rad"
 CONF_C_ROOM_RAD = "c_room_rad"              # J/°C  — room thermal mass (rad model)
 CONF_PIPE_DELAY = "pipe_delay_seconds"       # dead-time for hot water to reach radiator
 CONF_VALVE_CHARACTERISTIC = "valve_characteristic"  # flow curve: linear or quick_opening
+CONF_VALVE_CURVE = "valve_curve"  # optional position:flow percentage table
 
 # Valve characteristic options
 VALVE_CHAR_LINEAR = "linear"
 VALVE_CHAR_QUICK_OPENING = "quick_opening"
+
+# Flow temperature compensation
+CONF_COMPENSATION_MODE = "compensation_mode"
+CONF_WEATHER_COEFFICIENT = "weather_coefficient"
+CONF_LOAD_COEFFICIENT = "load_coefficient"
+CONF_LOAD_BASE_TEMP = "load_base_temperature"
+CONF_COMPENSATION_MIN_FLOW_TEMP = "compensation_min_flow_temperature"
+CONF_COMPENSATION_MAX_FLOW_TEMP = "compensation_max_flow_temperature"
+
+COMPENSATION_DISABLED = "disabled"
+COMPENSATION_WEATHER = "weather"
+COMPENSATION_LOAD = "load"
+COMPENSATION_COMBINED = "combined"
+COMPENSATION_MODES = (
+    COMPENSATION_DISABLED,
+    COMPENSATION_WEATHER,
+    COMPENSATION_LOAD,
+    COMPENSATION_COMBINED,
+)
+
+DEFAULT_COMPENSATION_MODE = COMPENSATION_DISABLED
+DEFAULT_WEATHER_COEFFICIENT = 1.4
+DEFAULT_LOAD_COEFFICIENT = 8.0
+DEFAULT_LOAD_BASE_TEMP = 40.0
+DEFAULT_TARGET_ROOM_TEMP = 20.0
+DEFAULT_COMPENSATION_MIN_FLOW_TEMP = 25.0
+DEFAULT_COMPENSATION_MAX_FLOW_TEMP = 70.0
+DEFAULT_COMPENSATION_INTERVAL = 10
+MIN_TARGET_ROOM_TEMP = 5.0
+MAX_TARGET_ROOM_TEMP = 35.0
+MIN_COMPENSATION_FLOW_TEMP = 20.0
+MAX_COMPENSATION_FLOW_TEMP = 90.0
 
 # ---------------------------------------------------------------------------
 # Config keys — Behavioural calibration (optional, overrides physical params)
@@ -78,12 +111,6 @@ MODEL_RADIATOR = "radiator"          # Wet radiator with explicit water temperat
 MODEL_R2C2_RADIATOR = "r2c2_radiator"  # Full model: wet radiator + R2C2 room + solar
 
 # ---------------------------------------------------------------------------
-# Control modes
-# ---------------------------------------------------------------------------
-CONTROL_MODE_LINEAR = "linear"   # 0–100% power/valve
-CONTROL_MODE_PWM = "pwm"         # on/off switch
-
-# ---------------------------------------------------------------------------
 # Defaults — shared
 # ---------------------------------------------------------------------------
 DEFAULT_INITIAL_TEMP = 18.0
@@ -98,7 +125,7 @@ DEFAULT_THERMAL_INERTIA = 0.0
 
 # Defaults — R2C2
 # Represents a typical furnished room (~20 m²) with moderate insulation.
-DEFAULT_C_AIR = 50000.0
+DEFAULT_C_AIR = 350000.0  # air plus furnishings, not air alone
 DEFAULT_C_FABRIC = 3000000.0
 DEFAULT_R_FABRIC = 0.01
 DEFAULT_R_EXT = 0.02

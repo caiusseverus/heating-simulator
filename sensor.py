@@ -29,6 +29,9 @@ from . import HeatingSimulator
 
 _LOGGER = logging.getLogger(__name__)
 
+# Quantised values carry floating-point error, so 20.2 − 20.1 is just under 0.1.
+_DELTA_TOLERANCE = 1e-6  # °C
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -39,8 +42,10 @@ async def async_setup_entry(
 
     # Common sensors for all model types
     entities = [
-        TemperatureSensor(simulator, entry),
+        # Restores the model temperature, so it must be added before the
+        # degraded sensor takes its first reading.
         TrueTemperatureSensor(simulator, entry),
+        TemperatureSensor(simulator, entry),
         HeatingRateSensor(simulator, entry),
         HeatLossRateSensor(simulator, entry),
         NetHeatRateSensor(simulator, entry),
@@ -76,6 +81,9 @@ async def async_setup_entry(
     else:
         # Simple model: steady-state temp is meaningful
         entities.append(SteadyStateTempSensor(simulator, entry))
+
+    if simulator.model_type in (MODEL_RADIATOR, MODEL_R2C2_RADIATOR):
+        entities.append(FlowTemperatureSensor(simulator, entry))
 
     async_add_entities(entities)
 
@@ -123,12 +131,9 @@ class _Base(SensorEntity):
 # Common sensors
 # ---------------------------------------------------------------------------
 
-class TemperatureSensor(_Base, RestoreSensor):
+class TemperatureSensor(_Base):
     """
     Primary room air temperature sensor.
-
-    Extends RestoreSensor so the last known value survives HA restarts and
-    can be injected back into the thermal model before the first tick fires.
 
     Applies the sensor imperfection pipeline in order:
       1. Sensor lag    — first-order low-pass  (F-04)
@@ -173,45 +178,22 @@ class TemperatureSensor(_Base, RestoreSensor):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        if self._sim.snapshot_restored:
-            self._lagged_temp = self._sim.model.temperature
-            self._last_report_time = time.monotonic()
-            self._last_reported_value = self._sim.model.temperature
-            self._zigbee_last_reported_value = self._sim.model.temperature
-            self._zigbee_last_report_time = time.monotonic()
-            self._native_value = self._compute_native_value()
-            return
-        # Attempt to restore the last known room temperature
-        last = await self.async_get_last_sensor_data()
-        if last is not None and last.native_value is not None:
-            try:
-                t_room = float(last.native_value)
-                self._sim.restore_temperatures(t_room=t_room)
-                # Seed the lag filter so it doesn't start from zero
-                self._lagged_temp = t_room
-                self._last_report_time = time.monotonic()
-                self._last_reported_value = t_room
-                # Seed Zigbee state — prevents a spurious immediate heartbeat after restart
-                self._zigbee_last_reported_value = t_room
-                self._zigbee_last_report_time = time.monotonic()
-                self._native_value = round(t_room, 3)
-                _LOGGER.debug(
-                    "Restored room temperature %.2f°C from previous state", t_room
-                )
-            except (ValueError, TypeError) as exc:
-                _LOGGER.warning("Could not restore room temperature: %s", exc)
-        self._native_value = self._compute_native_value()
+        # The model is restored by now, so start with a fresh report.
+        self._take_reading()
 
     @callback
     def _on_update(self) -> None:
-        self._native_value = self._compute_native_value()
-        self.async_write_ha_state()
+        # A suppressed reading must not reach Home Assistant at all: writing the
+        # old value again would refresh its last_reported timestamp.
+        if self._take_reading():
+            self.async_write_ha_state()
 
     @property
     def native_value(self):
         return self._native_value
 
-    def _compute_native_value(self) -> float | None:
+    def _take_reading(self) -> bool:
+        """Run the sensor pipeline and return whether the sensor reports."""
         cfg = self._sensor_cfg()
         noise_std   = float(cfg.get(CONF_SENSOR_NOISE_STD_DEV, DEFAULT_SENSOR_NOISE_STD_DEV))
         bias        = float(cfg.get(CONF_SENSOR_BIAS,           DEFAULT_SENSOR_BIAS))
@@ -262,10 +244,9 @@ class TemperatureSensor(_Base, RestoreSensor):
         if update_rate > 0.0:
             now = time.monotonic()
             if (now - self._last_report_time) < update_rate:
-                # Interval not yet elapsed — return the previous reported value.
-                # If we have no previous value yet (first tick), fall through.
+                # Interval not yet elapsed. The first reading always reports.
                 if self._last_reported_value is not None:
-                    return round(self._last_reported_value, 3)
+                    return False
             # Interval elapsed (or first report): latch the new value and timestamp
             self._last_report_time = now
             self._last_reported_value = value
@@ -283,7 +264,7 @@ class TemperatureSensor(_Base, RestoreSensor):
         # Logic table:
         #   heartbeat_due=True               → always emit (keepalive)
         #   heartbeat_due=False, min elapsed, delta crossed → emit (change report)
-        #   anything else                    → suppress, return last reported value
+        #   anything else                    → suppress, nothing is published
         #
         # Mutually exclusive with Stage 5 (update_rate) — enforced by config
         # flow validation; both being non-zero simultaneously is not permitted.
@@ -307,7 +288,7 @@ class TemperatureSensor(_Base, RestoreSensor):
 
                 heartbeat_due = (max_interval > 0.0) and (elapsed >= max_interval)
                 min_elapsed   = (min_interval <= 0.0) or (elapsed >= min_interval)
-                delta_crossed = (delta <= 0.0) or (change >= delta)
+                delta_crossed = (delta <= 0.0) or (change >= delta - _DELTA_TOLERANCE)
 
                 if heartbeat_due:
                     # Max interval elapsed — always report regardless of delta / min
@@ -322,10 +303,10 @@ class TemperatureSensor(_Base, RestoreSensor):
                     # fall through
 
                 else:
-                    # Suppress — return the last successfully reported value
-                    return round(self._zigbee_last_reported_value, 3)
+                    return False
 
-        return round(value, 3)
+        self._native_value = round(value, 3)
+        return True
 
     @property
     def extra_state_attributes(self):
@@ -358,7 +339,7 @@ class TemperatureSensor(_Base, RestoreSensor):
         return attrs
 
 
-class TrueTemperatureSensor(_Base):
+class TrueTemperatureSensor(_Base, RestoreSensor):
     """
     Exposes the unmodified model room temperature as a standalone sensor.
 
@@ -367,8 +348,9 @@ class TrueTemperatureSensor(_Base):
     to observe the effect of noise, lag, bias, and quantisation, and for
     confirming the model is evolving correctly independent of sensor artefacts.
 
-    Intentionally not a RestoreSensor — the model true temperature is
-    restored via TemperatureSensor; this entity just reads it.
+    When no simulator snapshot is available, its last value restores the model.
+    The degraded sensor cannot do this, as its bias and noise would be applied
+    to the true temperature.
     """
     _attr_name = "Room Temperature (True)"
     _attr_device_class = SensorDeviceClass.TEMPERATURE
@@ -380,6 +362,17 @@ class TrueTemperatureSensor(_Base):
     def __init__(self, sim, entry):
         super().__init__(sim, entry)
         self._attr_unique_id = f"{entry.entry_id}_true_temperature"
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if self._sim.snapshot_restored:
+            return
+        last = await self.async_get_last_sensor_data()
+        if last is not None and last.native_value is not None:
+            try:
+                self._sim.restore_temperatures(t_room=float(last.native_value))
+            except (ValueError, TypeError) as exc:
+                _LOGGER.warning("Could not restore room temperature: %s", exc)
 
     @property
     def native_value(self):
@@ -603,6 +596,44 @@ class TotalHeatLossSensor(_Base):
 # Wet radiator model sensors
 # ---------------------------------------------------------------------------
 
+class FlowTemperatureSensor(_Base):
+    """Applied radiator supply temperature and automatic controller diagnostics."""
+
+    _attr_name = "Applied Flow Temperature"
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_icon = "mdi:water-thermometer"
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, sim, entry):
+        super().__init__(sim, entry)
+        self._attr_unique_id = f"{entry.entry_id}_flow_temperature"
+
+    @property
+    def native_value(self) -> float | None:
+        if self._sim.compensation_enabled:
+            result = self._sim.compensation_result
+            return result.flow_temperature if result is not None else None
+        return self._sim.model.flow_temperature
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | float | bool | None]:
+        compensation = self._sim.compensation
+        assert compensation is not None
+        attributes: dict[str, str | float | bool | None] = {"mode": compensation.mode}
+        result = self._sim.compensation_result
+        if result is not None:
+            attributes.update(
+                base_temperature=result.base_temperature,
+                room_error=result.room_error,
+                load_adjustment=result.load_adjustment,
+                raw_temperature=result.raw_temperature,
+                limited=result.limited,
+            )
+        return attributes
+
+
 class RadiatorTemperatureSensor(_Base, RestoreSensor):
     """
     Radiator water temperature. Uses RestoreSensor so the radiator thermal
@@ -663,7 +694,7 @@ class RadiatorQInSensor(_Base):
 
     @property
     def native_value(self):
-        return round(self._sim.model.q_in_watts, 1)
+        return round(self._sim.model.current_water_heat_input, 1)
 
 
 class RadiatorQOutSensor(_Base):

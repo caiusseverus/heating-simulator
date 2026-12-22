@@ -3,11 +3,33 @@
     "step": {
       "user": {
         "title": "Heating Simulator Setup",
+        "description": "How do you want to describe the room?",
+        "menu_options": {
+          "profile": "Choose a building and heating type",
+          "custom": "Enter my own settings"
+        }
+      },
+      "profile": {
+        "title": "Room profile",
+        "description": "The settings are calculated from published building and heating data. You can adjust them afterwards under Configure.",
+        "data": {
+          "name": "Name",
+          "building": "Building",
+          "heating": "Heating",
+          "initial_temperature": "Initial room temperature (°C)",
+          "ext_temp_profile_enabled": "Outdoor temperature varies over the day",
+          "simulate_trv": "Simulate a TRV (climate entity, opening and closing degree)"
+        },
+        "data_description": {
+          "simulate_trv": "For thermostats that control a TRV, such as a Versatile Thermostat over climate with direct valve control. The TRV then sets the valve, so the valve position and heater switch cannot be used directly."
+        }
+      },
+      "custom": {
+        "title": "Heating Simulator Setup",
         "description": "Configure the simulator name, model type, and basic operating parameters.",
         "data": {
           "name": "Name",
           "model_type": "Thermal model",
-          "control_mode": "Control mode",
           "initial_temperature": "Initial room temperature (°C)",
           "external_temperature_entity": "External temperature entity (optional)",
           "external_temperature_fixed": "Fixed external temperature (°C)",
@@ -60,16 +82,21 @@
           "k_radiator": "Radiator emission coefficient (W/°C^n)",
           "radiator_exponent": "Radiator emission exponent n (1.0–2.0)",
           "flow_rate_max_kg_s": "Maximum water flow rate (kg/s)",
-          "pipe_delay_seconds": "Pipe dead-time (seconds)",
+          "pipe_delay_seconds": "Time to flush a cold supply pipe at maximum flow (seconds)",
           "valve_characteristic": "Valve flow characteristic",
+          "valve_curve": "Custom valve flow curve (optional)",
           "heat_loss_coefficient_rad": "Heat loss coefficient (W/°C)",
           "c_room_rad": "Room thermal mass (J/°C)",
           "calib_a": "Calibration: heating rate a (°C/min) — leave 0 to skip",
           "calib_tau": "Calibration: cooling time constant τ (minutes) — leave 0 to skip",
-          "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip"
+          "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip",
+          "simulate_trv": "Simulate a TRV (climate entity, opening and closing degree)"
         },
         "data_description": {
-          "valve_characteristic": "linear: flow proportional to valve opening. quick_opening: ~80% of maximum flow at 10–15% opening, matching typical TRV behaviour."
+          "valve_characteristic": "linear: flow proportional to valve opening. quick_opening: ~80% of maximum flow at 10–15% opening, matching typical TRV behaviour.",
+          "flow_rate_max_kg_s": "Water mass flow at 100% valve opening. A 1.25 kW radiator with a 20 K design supply–return drop needs about 0.015 kg/s.",
+          "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic.",
+          "simulate_trv": "For thermostats that control a TRV, such as a Versatile Thermostat over climate with direct valve control. The TRV then sets the valve, so the valve position and heater switch cannot be used directly."
         }
       },
       "model_r2c2_radiator": {
@@ -83,8 +110,9 @@
           "radiator_exponent": "Radiator emission exponent n (1.0–2.0)",
           "radiator_convective_fraction": "Radiator convective fraction (0–1)",
           "flow_rate_max_kg_s": "Maximum water flow rate (kg/s)",
-          "pipe_delay_seconds": "Pipe dead-time (seconds)",
+          "pipe_delay_seconds": "Time to flush a cold supply pipe at maximum flow (seconds)",
           "valve_characteristic": "Valve flow characteristic",
+          "valve_curve": "Custom valve flow curve (optional)",
           "c_air": "Air node thermal mass (J/°C)",
           "c_fabric": "Building fabric thermal mass (J/°C)",
           "r_fabric": "Air-to-fabric thermal resistance (°C/W)",
@@ -94,11 +122,22 @@
           "window_transmittance": "Window solar transmittance (0–1)",
           "solar_irradiance_entity": "Solar irradiance entity (optional)",
           "solar_irradiance_fixed": "Fixed solar irradiance (W/m²)",
-          "calib_a": "Calibration: heating rate a (°C/min) — leave 0 to skip",
           "calib_tau": "Calibration: cooling time constant τ (minutes) — leave 0 to skip",
-          "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip"
+          "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip",
+          "simulate_trv": "Simulate a TRV (climate entity, opening and closing degree)"
+        },
+        "data_description": {
+          "flow_rate_max_kg_s": "Water mass flow at 100% valve opening. A 1.25 kW radiator with a 20 K design supply–return drop needs about 0.015 kg/s.",
+          "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic.",
+          "simulate_trv": "For thermostats that control a TRV, such as a Versatile Thermostat over climate with direct valve control. The TRV then sets the valve, so the valve position and heater switch cannot be used directly."
         }
       }
+    },
+    "error": {
+      "cooling_tau_out_of_range": "With the other room settings, the cooling time constant must be between {min_tau} and {max_tau} minutes. Adjust it, or change the thermal masses or infiltration resistance.",
+      "invalid_valve_curve": "Enter comma-separated position:flow pairs from 0:0 to 100:100. Use percentages from 0 to 100, with strictly increasing positions and flow that stays the same or increases.",
+      "unsuitable_profile": "That heating cannot keep this building warm. Choose another combination.",
+      "trv_needs_water": "A TRV needs water heating. Choose another heating type, or leave the TRV out."
     }
   },
   "options": {
@@ -108,15 +147,15 @@
         "menu_options": {
           "general": "General settings",
           "thermal_model": "Thermal model parameters",
+          "compensation": "Flow temperature compensation",
           "disturbances": "Disturbances",
           "sensor": "Sensor degradation"
         }
       },
       "general": {
         "title": "General Settings",
-        "description": "Control mode, external temperature source, and update rate.",
+        "description": "External temperature source and update rate.",
         "data": {
-          "control_mode": "Control mode",
           "external_temperature_entity": "External temperature entity (optional)",
           "external_temperature_fixed": "Fixed external temperature (°C)",
           "update_interval_seconds": "Update interval (seconds)"
@@ -128,7 +167,40 @@
       },
       "thermal_model": {
         "title": "Thermal Model Parameters",
-        "description": "Physical parameters for the current model type. Calibration fields are optional — leave at 0 to keep existing values."
+        "description": "Physical parameters for the current model type. Calibration fields are optional — leave at 0 to keep existing values.",
+        "data": {
+          "flow_rate_max_kg_s": "Maximum water flow rate (kg/s)",
+          "valve_characteristic": "Valve flow characteristic",
+          "valve_curve": "Custom valve flow curve (optional)",
+          "calib_a": "Calibration: heating rate a (°C/min) — leave 0 to skip",
+          "calib_tau": "Calibration: cooling time constant τ (minutes) — leave 0 to skip",
+          "calib_b": "Calibration: cooling rate b = 1/τ — leave 0 to skip",
+          "simulate_trv": "Simulate a TRV (climate entity, opening and closing degree)"
+        },
+        "data_description": {
+          "flow_rate_max_kg_s": "Water mass flow at 100% valve opening. A 1.25 kW radiator with a 20 K design supply–return drop needs about 0.015 kg/s.",
+          "valve_curve": "Enter valve position and percentage of maximum flow, for example 0:0, 7:0, 10:15, 15:50, 25:80, 100:100. Leave blank to use the selected characteristic.",
+          "simulate_trv": "For thermostats that control a TRV, such as a Versatile Thermostat over climate with direct valve control. The TRV then sets the valve, so the valve position and heater switch cannot be used directly."
+        }
+      },
+      "compensation": {
+        "title": "Flow Temperature Compensation",
+        "description": "Set the radiator supply temperature from outdoor temperature (Weather), room temperature error (Load), or both (Combined). With compensation disabled, the configured supply temperature, bound entity, and manual override are available.",
+        "data": {
+          "compensation_mode": "Compensation mode",
+          "weather_coefficient": "Weather coefficient (°C/°C)",
+          "load_coefficient": "Load coefficient (°C/°C)",
+          "load_base_temperature": "Holding flow temperature (°C)",
+          "compensation_min_flow_temperature": "Minimum flow temperature (°C)",
+          "compensation_max_flow_temperature": "Maximum flow temperature (°C)"
+        },
+        "data_description": {
+          "weather_coefficient": "Used in Weather and Combined. A higher value raises the flow temperature more as outdoor temperature falls.",
+          "load_coefficient": "Used in Load and Combined. A higher value responds more strongly to the difference between the room target and temperature. Set the target on the Compensation Room Target number.",
+          "load_base_temperature": "Flow temperature at the room target in Load mode. Combined uses the weather curve as its baseline.",
+          "compensation_min_flow_temperature": "The lower limit for the automatic supply temperature.",
+          "compensation_max_flow_temperature": "The upper limit for the automatic supply temperature."
+        }
       },
       "disturbances": {
         "title": "Disturbances",
@@ -171,6 +243,16 @@
           "sensor_delta": "Evaluated against the post-quantisation value. Typical Zigbee TRV: 0.1 °C."
         }
       }
+    },
+    "error": {
+      "cooling_tau_out_of_range": "With the other room settings, the cooling time constant must be between {min_tau} and {max_tau} minutes. Adjust it, or change the thermal masses or infiltration resistance.",
+      "invalid_valve_curve": "Enter comma-separated position:flow pairs from 0:0 to 100:100. Use percentages from 0 to 100, with strictly increasing positions and flow that stays the same or increases.",
+      "invalid_compensation_setting": "Enter a finite number. Coefficients must be zero or greater.",
+      "invalid_flow_temperature": "Enter a flow temperature between 20 °C and 90 °C.",
+      "invalid_flow_limits": "The maximum flow temperature must be at least the minimum."
+    },
+    "abort": {
+      "compensation_unavailable": "Flow temperature compensation is available on the radiator models."
     }
   }
 }

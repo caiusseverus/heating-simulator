@@ -41,7 +41,7 @@ This is solved with the exact discrete-time exponential:
 Q_eff(t) = Q_target + (Q_eff(t−dt) − Q_target) · exp(−dt/τ)
 ```
 
-This is unconditionally stable at any update interval, including when `dt >> τ`.
+The room receives the average of `Q_eff` over each step, so a pulse delivers the same energy at any update interval. The room temperature also uses an exponential solution, so the model is stable at any interval.
 
 When `τ = 0`, `Q_eff = Q_input` immediately (no lag).
 
@@ -64,9 +64,9 @@ The room reaches ~63% of its steady-state temperature change after one `τ_room`
 | Key | Description | Range | Default |
 |---|---|---|---|
 | `heater_power_watts` | Nominal heater output at 100% input (W) | 100–50 000 | 2 000 |
-| `heat_loss_coefficient` | K-value: heat loss per °C above external (W/°C) | 0.001–2 000 | 50 |
-| `thermal_mass` | Room thermal capacitance C (J/°C) | 100–20 000 000 | 350 000 |
-| `thermal_inertia` | First-order heater lag τ (s); 0 = instant | 0–7 200 | 0 |
+| `heat_loss_coefficient` | K-value: heat loss per °C above external (W/°C) | 1–2 000 | 50 |
+| `thermal_mass` | Room thermal capacitance C (J/°C) | 10 000–50 000 000 | 350 000 |
+| `thermal_inertia` | First-order heater lag τ (s); 0 = instant | 0–3 600 | 0 |
 
 ### Sizing guidance
 
@@ -101,6 +101,8 @@ C_fab · dT_fab/dt = Q_solar_fab
                     − (T_fab − T_ext) / R_ext
 ```
 
+**Weather:** wind multiplies the infiltration conductance `1/R_inf`, and rain multiplies the fabric conductance `1/R_ext`. See [Wind and Rain Effects](configuration.md#wind-and-rain-effects-f-06-f-14).
+
 **Solar gain split:**
 
 Shortwave solar radiation passes through the air and is absorbed primarily by opaque surfaces. The split used is:
@@ -123,16 +125,16 @@ Q_solar_air   = 0.1 × Q_solar_total    (minor direct air heating)
 | Infiltration loss | `(T_air − T_ext) / R_inf` | air → outside |
 | Fabric conduction loss | `(T_fab − T_ext) / R_ext` | fabric → outside |
 
-**Numerical stability:** Sub-stepping is applied automatically. The sub-step size is limited to `min(C_air·R_fab, C_fab·R_ext) / 5`, ensuring stability without user configuration.
+**Numerical stability:** Sub-stepping is applied automatically. The step is a tenth of the fastest node time constant, `C / (total conductance)`, including infiltration and weather effects. For very fast nodes it is up to half that time constant, which remains stable. No user configuration is needed.
 
 ### Parameters
 
 | Key | Description | Range | Default |
 |---|---|---|---|
 | `heater_power_watts_r2c2` | Nominal heater output (W) | 100–50 000 | 2 000 |
-| `c_air` | Air node thermal mass — **air plus all room contents** (J/°C) | 1 000–20 000 000 | 350 000 |
-| `c_fabric` | Building fabric thermal mass — walls, floor, ceiling only (J/°C) | 10 000–50 000 000 | 5 000 000 |
-| `r_fabric` | Internal surface resistance: air ↔ fabric (°C/W) | 0.0001–1.0 | 0.005 |
+| `c_air` | Air node thermal mass — **air plus all room contents** (J/°C) | 1 000–2 000 000 | 350 000 |
+| `c_fabric` | Building fabric thermal mass — walls, floor, ceiling only (J/°C) | 10 000–50 000 000 | 3 000 000 |
+| `r_fabric` | Internal surface resistance: air ↔ fabric (°C/W) | 0.0001–1.0 | 0.01 |
 | `r_ext` | External fabric resistance: fabric ↔ outside (°C/W) | 0.0001–50.0 | 0.020 |
 | `r_infiltration` | Infiltration path: air ↔ outside (°C/W) | 0.001–10.0 | 0.067 |
 | `window_area_m2` | Glazed area receiving solar radiation (m²) | 0–100 | 2.0 |
@@ -180,10 +182,10 @@ C_room · dT_room/dt = Q_out + Q_internal − K_eff · (T_room − T_ext)
 **Heat input from boiler:**
 
 ```
-Q_in = valve × ṁ_max × C_water × max(0, T_flow − T_rad)
+Q_in = flow_fraction × ṁ_max × C_water × (T_flow − T_return)
 ```
 
-The `max(0, ...)` term means Q_in falls to zero when the radiator reaches flow temperature — the radiator cannot be overheated.
+Cooler supply water draws heat from the radiator, giving negative Q_in. Water-side heat transfer is zero when there is no flow.
 
 **Heat output to room (BS EN 442 power law):**
 
@@ -197,13 +199,18 @@ where `n ≈ 1.3` for panel radiators (BS EN 442 default). The `sign` term allow
 
 ```
 Q_loss = K_eff · (T_room − T_ext)
-K_eff = K_loss × weather_multiplier
+K_eff = K_loss × wind_factor × rain_factor
 ```
 
-**Valve characteristic:** The valve position (0–1) is mapped to actual flow fraction before computing Q_in. Two curves are available:
+The radiator maps valve position to a flow fraction before computing `Q_in`.
+There are two presets.
 
 - `linear` — flow proportional to position (default).
 - `quick_opening` — piecewise-linear fit to typical TRV behaviour: nearly sealed below 2% opening, then rapid crack-open between 3–5%, saturating above ~14% at roughly 90% flow. This matches the physical behaviour of a thermostatic radiator valve where small positional movements near the seat produce disproportionately large flow changes.
+
+A [custom valve curve](configuration.md#valve_curve) overrides the selected
+preset in either radiator model. The interpolated fraction multiplies the
+configured maximum mass flow. The table below shows the two presets.
 
 | Position | Linear flow | Quick-opening flow |
 |---|---|---|
@@ -215,15 +222,13 @@ K_eff = K_loss × weather_multiplier
 | 14% | 14% | 89% |
 | 100% | 100% | 100% |
 
-**Pipe delay:** An optional FIFO queue buffers the valve command so the radiator only sees flow commanded `N` seconds ago. The queue is 1-second resolution, accumulated correctly across arbitrary update intervals.
+**Water temperature:** The radiator water is split into 10 elements in series. Hot water enters the first and leaves from the last, so `T_return` is the last element and `T_rad` is their mean. Each element emits heat from its own temperature. In steady state the output is within about 3% of the exact solution, and about 1.5% below the rating at 75/65/20 °C. With the valve closed, the return reading is the standing water at the outlet end.
 
-**Return temperature estimate (AMTD approximation):**
+**Pipe delay:** When the valve opens, cooled water in the supply pipe must be flushed out before hot water arrives.
 
-```
-T_return = 2·T_rad − T_flow   (clamped to ≥ T_room)
-```
-
-This avoids the singularity in the energy-balance method at low flow rates.
+- Flushing a fully cooled pipe takes `pipe_delay_seconds` at maximum flow, and longer at lower flow. At half flow it takes twice as long.
+- Closing the valve stops flow at once.
+- The standing water cools with a 15-minute time constant, typical of bare 15 mm copper pipe. A short off period therefore needs only a short flush.
 
 ### Parameters
 
@@ -231,18 +236,19 @@ This avoids the singularity in the energy-balance method at low flow rates.
 |---|---|---|---|
 | `flow_temperature` | Boiler/heat pump flow temperature (°C) | 20–90 | 70 |
 | `flow_temperature_entity` | HA entity providing live flow temperature | — | — |
-| `c_radiator` | Radiator thermal mass — water + metal (J/°C) | 500–100 000 | 8 000 |
+| `c_radiator` | Radiator thermal mass — water + metal (J/°C) | 500–100 000 | 10 000 |
 | `k_radiator` | BS EN 442 emission coefficient (W/°C^n) | 0.1–500 | 10 |
 | `radiator_exponent` | BS EN 442 exponent n | 1.0–2.0 | 1.3 |
 | `flow_rate_max_kg_s` | Maximum water mass flow rate (kg/s) | 0.001–1.0 | 0.05 |
 | `heat_loss_coefficient_rad` | Room K-value — heat loss per °C above external (W/°C) | 0.001–2 000 | 50 |
-| `c_room_rad` | Room thermal mass — air plus all contents (J/°C) | 1 000–20 000 000 | 500 000 |
-| `pipe_delay_seconds` | Dead time for hot water to reach radiator (s) | 0–600 | 0 |
+| `c_room_rad` | Room thermal mass — air plus all contents (J/°C) | 1 000–20 000 000 | 350 000 |
+| `pipe_delay_seconds` | Time to flush a cold supply pipe at maximum flow (s) | 0–600 | 0 |
 | `valve_characteristic` | Flow curve: `linear` or `quick_opening` | — | `linear` |
+| `valve_curve` | Optional position-to-flow table in percent | 0–100 per coordinate | Blank |
 
 ### Sizing guidance
 
-**`k_radiator`** — Size from your radiator's nameplate rating. Radiators are rated at standard ΔT50 (flow 70 °C, room 20 °C):
+**`k_radiator`** — Size from your radiator's nameplate rating. Radiators are rated at standard ΔT50 (flow 75 °C, return 65 °C, room 20 °C):
 
 ```
 K_rad = P_nominal / (ΔT50)^n = P_nominal / 50^1.3
@@ -255,9 +261,11 @@ Example: a 1 500 W radiator → `K_rad = 1500 / 142.5 ≈ 10.5 W/°C^1.3`.
 **`c_radiator`** — Approximate from radiator type:
 - Small single panel (Type 10): ~3 000 J/°C
 - Large double panel + fins (Type 22): ~15 000 J/°C
-- Default of 8 000 J/°C suits a medium domestic radiator.
+- Default of 10 000 J/°C suits a medium domestic radiator.
 
-**`flow_rate_max_kg_s`** — Typical domestic values are 0.03–0.10 kg/s (1.8–6 L/min). A 15 mm pipe at low pressure typically flows 0.05 kg/s. The maximum rate is achieved at full valve opening.
+Estimate `flow_rate_max_kg_s` from the target radiator output and the design
+supply–return temperature drop. For example, approximately 1.25 kW at a 20 K
+drop requires 0.015 kg/s. See the [maximum flow setting](configuration.md#flow_rate_max_kg_s).
 
 **`pipe_delay_seconds`** — Estimate from pipe volume and flow rate: `delay = volume(L) / flow_rate(L/s)`. A 5-metre run of 15 mm pipe holds about 0.7 L; at 0.05 kg/s that is ~14 seconds of delay.
 
@@ -293,7 +301,7 @@ C_fab · dT_fab/dt = Q_rad + Q_solar_fab
 **Radiator heat input** (same as the wet radiator model):
 
 ```
-Q_in = valve × ṁ_max × C_water × max(0, T_flow − T_rad)
+Q_in = flow_fraction × ṁ_max × C_water × (T_flow − T_return)
 ```
 
 **Radiator heat output split (BS EN 442 / ISO 11855):**
@@ -314,7 +322,7 @@ Q_solar_fab   = 0.9 × Q_solar_total
 Q_solar_air   = 0.1 × Q_solar_total
 ```
 
-**Numerical stability:** Sub-step size is `min(τ_rad_charge, τ_air_fab) / 10`, where `τ_rad_charge = C_rad / (ṁ_max × C_water)` and `τ_air_fab = C_air × R_fab`.
+**Numerical stability:** Sub-steps follow the same rule as the R2C2 model, over the radiator, air and fabric nodes. The radiator's conductance includes water flow and the slope of its emission curve.
 
 ### Convective fraction by radiator type
 
@@ -379,7 +387,7 @@ where `u = 1` when heating at full power, `u = 0` when off.
 | Simple | `a` + (`tau` or `b`) + `heater_power` | `thermal_mass`, `heat_loss_coefficient` |
 | R2C2 | `tau` or `b` only (`calib_a` is ignored) | `r_ext` (via bisection on the slow system eigenvalue) |
 | Radiator | `a` + (`tau` or `b`) | `c_room_rad`, `heat_loss_coefficient_rad` |
-| R2C2 + Radiator | `a` + (`tau` or `b`) | `c_air`, `r_ext` (preserving the existing c_fabric/c_air ratio) |
+| R2C2 + Radiator | `tau` or `b` only | `r_ext`, as for R2C2 |
 
 ### Calibration procedure
 
@@ -394,8 +402,8 @@ For the **Radiator model**, measure `a` after the radiator has already warmed up
 
 **For R2C2 models:**
 
-Only `tau` (the long-term cooling time constant, measured over several hours) is used. `calib_a` is ignored. The integration finds `r_ext` by bisection on the slow eigenvalue of the two-node system matrix, leaving `c_air`, `c_fabric`, `r_fabric`, and `r_infiltration` unchanged.
+Only `tau` (the long-term cooling time constant, measured over several hours) is used. `calib_a` is ignored. The integration finds `r_ext` by bisection on the slow eigenvalue of the two-node system matrix, leaving `c_air`, `c_fabric`, `r_fabric`, and `r_infiltration` unchanged. Those values limit which time constants are possible: infiltration alone sets the longest. If `tau` is out of reach, the form shows the range you can use.
 
 ### State restoration
 
-Room temperature, fabric temperature (R2C2 models), and radiator temperature (radiator models) are restored from the Home Assistant state machine on restart using `RestoreSensor`. A simulation that has been running for hours resumes with realistic initial conditions rather than starting from `initial_temperature`.
+The simulator saves its full state every 30 seconds and on shutdown or reload, and restores it on startup. See [State Restoration](entities.md#state-restoration). A simulation that has been running for hours resumes with realistic initial conditions rather than starting from `initial_temperature`.

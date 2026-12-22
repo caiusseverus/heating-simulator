@@ -10,10 +10,15 @@ A custom integration providing physics-based room thermal models for testing and
 - **Sensor imperfection pipeline** — simulate real-world sensor lag, bias, noise, quantisation, and rate-limiting
 - **Disturbance inputs** — diurnal external temperature profile, stochastic occupancy and cooking heat gain, and wind/rain effects on heat loss
 - **Behavioural calibration** — derive model parameters from observed room behaviour instead of physical measurements
-- **Live overrides** — solar irradiance, flow temperature, and external temperature can all be overridden at runtime via number entities
+- **Radiator controls** — [custom valve flow curves](docs/configuration.md#valve_curve) and optional [weather, load, or combined flow-temperature compensation](docs/configuration.md#flow-temperature-compensation)
+- **Live overrides** — adjust solar irradiance, outdoor temperature, and manual flow temperature via number entities
 - **Service calls** — `reset_model` to set known initial conditions, `set_weather` to update wind and rain live
-- **State restoration** — room, fabric, and radiator temperatures are restored from the HA state machine on restart
-- **Two control modes** — proportional (0–100% number entity) or PWM (on/off switch)
+- **State restoration** — the full simulator state is saved every 30 seconds and on shutdown, then restored on restart
+- **Room profiles** — [seven building types and four kinds of heating](docs/room-profiles.md), calculated from published data
+- **Side-by-side comparisons** — a [sidebar page](docs/page.md) that runs thermostats faster than real time
+- **Automated testing** — [Home Assistant actions](docs/agent-guide.md) that let an agent run comparisons and read scores and debug values, for example [through ha-mcp](#testing-with-an-agent)
+- **Simulated TRV** — a climate entity with opening and closing degrees, like a Sonoff TRVZB, for [setting up a Versatile Thermostat over climate](docs/usage-examples.md#versatile-thermostat-over-climate-with-direct-valve-control) without the hardware
+- **Two control inputs** — proportional (0–100% number entity) or PWM (on/off switch)
 
 ---
 
@@ -30,13 +35,37 @@ A custom integration providing physics-based room thermal models for testing and
 
 ## Installation
 
-1. Copy `custom_components/heating_simulator/` into your HA `config/custom_components/`.
-2. Restart Home Assistant.
-3. **Settings → Devices & Services → Add Integration → Heating Simulator**
-4. Step 1: choose name, model type, control mode, temperatures, and update interval.
-5. Step 2: model-specific parameters, sensor imperfection, and disturbance options.
+With [HACS](https://hacs.xyz), which also tells you about updates:
+
+1. In HACS, open the menu at the top right and choose **Custom repositories**.
+2. Add `https://github.com/caiusseverus/heating-simulator` with the type **Integration**.
+3. Find **Heating Simulator** in HACS and download it.
+
+Or by hand: copy this repository into `config/custom_components/heating_simulator`, including its subfolders.
+
+Then:
+
+1. Restart Home Assistant.
+2. **Settings → Devices & Services → Add Integration → Heating Simulator**
+3. Choose a building and heating type, or enter your own settings: first the name, model and temperatures, then the model's parameters, sensor imperfection and disturbances.
 
 To reconfigure without removing the entry: **Settings → Devices & Services → Heating Simulator → Configure**.
+
+---
+
+## Comparing thermostats
+
+Add a simulated room first. **Heating Simulator** then appears in the sidebar for administrators. The [page guide](docs/page.md) explains how to compare default thermostats, copies of your own, or different settings.
+
+Comparisons never control your devices or change your thermostats.
+
+### Testing with an agent
+
+An agent connected to Home Assistant through [ha-mcp](https://github.com/homeassistant-ai/ha-mcp), or Home Assistant's own MCP server, can run the same comparisons. It needs an administrator account, and ha-mcp must not be in Read Only Mode. Ask it, for example:
+
+> Call the Home Assistant action `heating_simulator.get_agent_guide` and follow it. Copy my living room thermostat, and test whether a SmartPI deadband of 0.1 is better than its current setting.
+
+The [guide](docs/agent-guide.md) covers starting a test, reading scores, retrieving SmartPI's debug output and testing another version of the code.
 
 ---
 
@@ -45,7 +74,6 @@ To reconfigure without removing the entry: **Settings → Devices & Services →
 | Setting | What it does |
 |---|---|
 | `model_type` | Choose which thermal model to use |
-| `control_mode` | `linear` (0–100% slider) or `pwm` (on/off switch) |
 | `initial_temperature` | Starting room temperature (°C) |
 | `external_temperature_entity` | Live outdoor sensor (takes priority over fixed value) |
 | `external_temperature_fixed` | Fixed fallback outdoor temperature (°C) |
@@ -59,9 +87,14 @@ For model-specific parameters, calibration, sensor imperfection, and disturbance
 
 | Document | Contents |
 |---|---|
+| [docs/whats-new.md](docs/whats-new.md) | Summary of recent changes and new features |
 | [docs/models.md](docs/models.md) | Mathematical models, equations, sizing guidance, behavioural calibration |
 | [docs/configuration.md](docs/configuration.md) | All configuration parameters with descriptions and recommended values |
-| [docs/entities.md](docs/entities.md) | Full entity reference (sensors, numbers, switches) |
+| [docs/entities.md](docs/entities.md) | Full entity reference (sensors, numbers, switches, simulated TRV) |
+| [docs/room-profiles.md](docs/room-profiles.md) | Building and heating types, how they were checked, and their limits |
+| [docs/page.md](docs/page.md) | Comparing thermostats from the sidebar |
+| [docs/agent-guide.md](docs/agent-guide.md) | Running comparisons through Home Assistant actions, for agents and scripts |
+| [docs/simrunner.md](docs/simrunner.md) | The same comparisons from the command line |
 | [docs/usage-examples.md](docs/usage-examples.md) | Automation examples, dashboard YAML, testing workflows |
 
 ### Switch timing and sensor publication

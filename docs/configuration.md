@@ -5,7 +5,14 @@ All configuration is done through the Home Assistant UI:
 - **Initial setup:** Settings → Devices & Services → Add Integration → Heating Simulator
 - **Reconfigure:** Settings → Devices & Services → Heating Simulator → Configure
 
-The config flow is two-step: step 1 collects shared settings (including model selection), step 2 shows the parameters specific to the chosen model, plus sensor imperfection and disturbance options.
+Setup offers two routes:
+
+- **Building and heating type:** a [ready-made room](room-profiles.md), with every parameter calculated for you.
+- **Your own settings:** first the shared settings, including the model, then that model's parameters with sensor imperfection and disturbances.
+
+**Configure** opens a menu of the same settings. The model itself cannot be changed after setup.
+
+The names below, such as `sensor_noise_std_dev`, also work in the `room` section of a [scenario file](simrunner.md) and in the `room_changes` of a [comparison](agent-guide.md).
 
 ---
 
@@ -28,21 +35,6 @@ Which thermal model to use.
 
 ---
 
-### `control_mode`
-
-How the heater/valve is controlled.
-
-| Value | Description |
-|---|---|
-| `linear` | A 0–100% number entity (`number.*_heater_power_input`). Use this for PID controllers, modulating TRVs, or any proportional output. |
-| `pwm` | A binary switch entity (`switch.*_heater_switch_pwm`). Use this with `climate.generic_thermostat` or any on/off thermostat. |
-
-Both modes also expose a switch entity that acts as a hard override (forcing the heater off regardless of the number entity).
-
-**Recommendation:** Use `linear` for PID tuning. Use `pwm` for thermostat testing.
-
----
-
 ### `initial_temperature`
 
 Starting room temperature (°C) when the integration first loads, or after a `reset_model` service call without a temperature argument.
@@ -53,7 +45,7 @@ Starting room temperature (°C) when the integration first loads, or after a `re
 
 ### `external_temperature_entity`
 
-A Home Assistant entity (e.g. `sensor.outdoor_temperature`) that provides the current external temperature in °C. When this entity has a valid numeric state, it takes priority over `external_temperature_fixed`. Updated on every simulation tick.
+A Home Assistant entity (e.g. `sensor.outdoor_temperature`) that provides the current external temperature in °C. When this entity has a valid numeric state, it takes priority over `external_temperature_fixed`. Each change is applied immediately. The daily temperature profile, when enabled, takes priority over both.
 
 Leave blank to use the fixed value only.
 
@@ -61,7 +53,7 @@ Leave blank to use the fixed value only.
 
 ### `external_temperature_fixed`
 
-Fixed external temperature (°C) used when no live entity is configured, or when the entity is unavailable.
+Fixed external temperature (°C) used when no live entity is configured. If a configured entity becomes unavailable, its last value is kept.
 
 **Default:** 5.0 °C (typical UK winter morning).
 
@@ -168,7 +160,7 @@ Do not use only the air mass (≈60 000 J/°C for 50 m³). This produces unreali
 
 Thermal mass of the building fabric: walls, floor, and ceiling only (J/°C). This is separate from `c_air`.
 
-**Default:** 5 000 000 J/°C (brick cavity construction, ~60 m² of surfaces).
+**Default:** 3 000 000 J/°C (between light timber-frame and heavy brick construction).
 
 **Estimation:**
 - Mass of surface layers: area (m²) × surface density (kg/m²) × specific heat (J/kg·°C)
@@ -183,7 +175,7 @@ Thermal mass of the building fabric: walls, floor, and ceiling only (J/°C). Thi
 
 Internal surface thermal resistance between the air node and the fabric node (°C/W). Represents convection and radiation across the internal air-to-surface boundary.
 
-**Default:** 0.005 °C/W (200 W/°C coupling; appropriate for a typical room).
+**Default:** 0.01 °C/W (100 W/°C coupling).
 
 **Interpretation:** `1/R_fab` is the total internal surface conductance. Standard internal surface resistance (ISO 6946) is 0.13 m²·°C/W per unit area; for 60 m² of surfaces, this gives `R_fab = 0.13/60 ≈ 0.002 °C/W`. Values of 0.002–0.010 are physically reasonable.
 
@@ -296,7 +288,61 @@ Boiler or heat pump flow (supply) temperature (°C). The temperature of water en
 
 ### `flow_temperature_entity`
 
-A Home Assistant entity providing live boiler flow temperature (°C). Overrides `flow_temperature` when available. Useful for testing weather-compensated systems.
+A Home Assistant entity providing live boiler flow temperature (°C). It
+updates the supply temperature when built-in compensation is disabled. An
+external automation can use this input to supply its own temperature profile.
+
+---
+
+### Flow temperature compensation
+
+Open **Configure → Flow temperature compensation** for a Wet Radiator or
+R2C2 + Radiator instance. Compensation is disabled by default. Changing the
+mode or coefficients reloads the instance.
+
+| Mode | How the supply setpoint is calculated | Settings |
+|---|---|---|
+| Disabled | Uses the fixed flow setting, bound flow-temperature entity, or manual override. | Thermal model settings and **Flow Temperature Override** |
+| Weather | `30 + weather coefficient × (20 − outdoor temperature)` | Weather coefficient |
+| Load | `holding flow temperature + load coefficient × (room target − room temperature)` | Holding flow temperature, load coefficient, room target |
+| Combined | `weather supply + load coefficient × (room target − room temperature)` | Weather coefficient, load coefficient, room target |
+
+Temperatures are in °C. The default weather coefficient is 1.4, the default
+load coefficient is 8, and the default holding flow temperature is 40 °C.
+Automatic modes limit the calculated supply to the configured minimum and
+maximum, which default to 25 °C and 70 °C. The limits and the holding flow
+temperature accept values from 20 °C to 90 °C.
+
+Weather and Combined use the simulator's outdoor temperature. This follows the
+daily temperature profile when enabled. Otherwise it comes from the bound
+outdoor entity, a live override, or the fixed outdoor temperature. Load and
+Combined use the true simulated room air temperature. Change the target live
+with **Compensation Room Target**, which starts at 20 °C and retains its value
+across reloads.
+
+At 5 °C outdoors the default weather coefficient gives 51 °C supply. If the
+room is 1 °C below target, the default load coefficient adds 8 °C in Combined,
+giving 59 °C. The correction shrinks as the room approaches target. In Load
+mode the holding temperature is the supply temperature requested at zero room
+error. If the room settles below target, raising the holding temperature
+(Load) or changing the weather coefficient (Combined) can improve the baseline.
+
+The controller samples every 10 seconds. **Applied Flow Temperature** reports
+the supply setpoint when the simulator publishes its regular sensor updates. While an
+automatic mode is active, it owns the supply temperature and the manual
+**Flow Temperature Override** and bound flow-temperature input are inactive.
+Valve control remains independent.
+
+In scenario files and `room_changes`, the settings are named:
+
+| Key | Setting | Default |
+|---|---|---|
+| `compensation_mode` | `disabled`, `weather`, `load` or `combined` | `disabled` |
+| `weather_coefficient` | Weather coefficient | 1.4 |
+| `load_coefficient` | Load coefficient | 8 |
+| `load_base_temperature` | Holding flow temperature | 40 °C |
+| `compensation_min_flow_temperature` | Lowest supply temperature | 25 °C |
+| `compensation_max_flow_temperature` | Highest supply temperature | 70 °C |
 
 ---
 
@@ -304,7 +350,7 @@ A Home Assistant entity providing live boiler flow temperature (°C). Overrides 
 
 Thermal mass of the radiator: water content plus metal (J/°C).
 
-**Default:** 8 000 J/°C.
+**Default:** 10 000 J/°C.
 
 **Estimation:**
 - Water content (L) × 4 182 J/L·°C
@@ -355,13 +401,16 @@ BS EN 442 heat emission exponent n.
 
 ### `flow_rate_max_kg_s`
 
-Maximum water mass flow rate through the radiator at full valve opening (kg/s).
+Set **Maximum water flow rate (kg/s)** during setup or under **Configure** for
+either radiator model. This is the mass flow at full valve opening. The range
+is 0.001–1.0 kg/s, and the default is 0.05 kg/s (approximately 3 L/min).
 
-**Default:** 0.05 kg/s (≈3 L/min).
-
-**Typical values:**
-- Small TRV radiator, 15 mm pipe: 0.03–0.06 kg/s
-- Medium domestic radiator, 22 mm pipe: 0.05–0.10 kg/s
+To estimate the full-open flow, divide the target radiator output in watts by
+the product of water's specific heat (approximately 4,180 J/kg·K) and the
+design supply–return temperature drop in kelvins. At a 20 K design drop,
+1–1.5 kW requires approximately 0.012–0.018 kg/s. Use the design temperature
+drop in this calculation. The simulator's estimated return-temperature sensor
+is a separate model diagnostic.
 
 **Effect:** A higher flow rate charges the radiator faster (faster initial heating) and supports higher maximum heat output. Reducing this simulates a partially restricted or small-bore pipe.
 
@@ -379,13 +428,13 @@ Room K-value (W/°C) for the Wet Radiator model. Same meaning as `heat_loss_coef
 
 Room thermal mass (J/°C) for the Wet Radiator model. Same meaning as `thermal_mass` in the Simple model — must include air plus all room contents.
 
-**Default:** 500 000 J/°C.
+**Default:** 350 000 J/°C.
 
 ---
 
 ### `pipe_delay_seconds`
 
-Dead time (seconds) from a valve position change to when hot water actually arrives at the radiator. Modelled as a 1-second-resolution FIFO queue.
+Time (seconds) to flush cooled water out of the supply pipe at maximum flow, before hot water reaches the radiator. Lower flow takes proportionally longer, and a pipe that is still warm takes less. Closing the valve stops flow at once.
 
 **Default:** 0 (no delay).
 
@@ -404,7 +453,36 @@ The relationship between valve position and water flow rate.
 
 **Default:** `linear`.
 
-**When to use `quick_opening`:** Select this when you want to simulate a real thermostatic radiator valve (TRV). Actual TRVs are quick-opening types: the valve seat is nearly sealed at small openings and then cracks open suddenly. This means a controller using small valve modulation steps near the closed end achieves much larger flow changes than a linear model would predict, and partial valve positions do not give proportional heat output. Use `linear` for simpler proportional control testing or when modelling a motorised modulating valve.
+Use `quick_opening` to test a controller against a steep increase in flow near
+the valve seat. Use `linear` for a proportional position-to-flow response or
+configure a custom curve for a specific valve.
+
+### `valve_curve`
+
+The optional **Custom valve flow curve** field is available during setup and
+under **Configure** for both radiator models. A custom curve overrides the
+selected preset. Clear the field to use the preset again.
+
+Enter comma-separated `position:flow` pairs. Both numbers are percentages from
+0 to 100. Decimal values and surrounding spaces are accepted. Start at
+`0:0` and end at `100:100`. Positions must increase strictly and flow may
+increase or stay flat. The simulator interpolates linearly between points.
+
+```text
+0:0, 7:0, 10:15, 15:50, 25:80, 100:100
+```
+
+This example gives zero water flow through 7% opening. At 15% opening it
+gives 50% of maximum flow, or 0.0075 kg/s when the maximum is 0.015 kg/s.
+A warm radiator can continue releasing stored heat after flow stops.
+
+---
+
+### `simulate_trv`
+
+Adds a [simulated TRV](entities.md#simulated-trv) to the room: a climate entity, and opening and closing degrees like those of a Sonoff TRVZB. Radiator models only, including underfloor heating.
+
+**Default:** off. Comparisons ignore this setting, and add a TRV for each thermostat that needs one.
 
 ---
 
@@ -441,7 +519,7 @@ The primary room temperature sensor (`sensor.*_room_temperature`) includes an op
 
 All stages are disabled at their default values of 0, preserving backwards-compatible behaviour.
 
-A companion entity `sensor.*_true_room_temperature` always reports the raw model value before any pipeline stage.
+A companion entity `sensor.*_room_temperature_true` always reports the raw model value before any pipeline stage.
 
 ### Pipeline stages (applied in order)
 
@@ -484,7 +562,7 @@ Gaussian white noise added to the reported value on every tick. Simulates electr
 - Zigbee TRV: 0.1–0.2 °C σ
 - Budget TRV: 0.3–0.5 °C σ
 
-**Note:** If noise σ is close to half the quantisation step, the reported value may chatter between two adjacent quanta. This is physically realistic but may be surprising. Use `sensor_update_rate` or the Zigbee delta threshold (Stage 6) to suppress it.
+**Note:** If noise σ is close to half the quantisation step, the reported value may chatter between two adjacent quanta. This is physically realistic but may be surprising. Use `sensor_update_rate_s` or the Zigbee delta threshold (Stage 6) to suppress it.
 
 ---
 
@@ -500,7 +578,7 @@ The minimum reportable temperature increment. The reported value is rounded to t
 
 ---
 
-**Stage 5 — Fixed rate limit (`sensor_update_rate`, seconds)**
+**Stage 5 — Fixed rate limit (`sensor_update_rate_s`, seconds)**
 
 Minimum interval between state changes. If the interval since the last reported value has not elapsed, the previous value is re-emitted. Simulates sensors that only transmit at a fixed interval regardless of whether the value has changed.
 
@@ -511,11 +589,11 @@ Minimum interval between state changes. If the interval since the last reported 
 
 **Caution:** When rate-limiting is active and the room changes slowly, the sensor may hold the same value for long periods. Home Assistant state-changed automations will not fire during these silent periods. This intentionally simulates the Zigbee/Z-Wave TRV failure mode.
 
-**Mutual exclusion:** `sensor_update_rate` cannot be used at the same time as the Zigbee parameters (Stage 6). Set it to 0 when using Stage 6.
+**Mutual exclusion:** `sensor_update_rate_s` cannot be used at the same time as the Zigbee parameters (Stage 6). Set it to 0 when using Stage 6.
 
 ---
 
-**Stage 6 — Zigbee-style conditional reporting (`sensor_min_interval`, `sensor_max_interval`, `sensor_delta`)**
+**Stage 6 — Zigbee-style conditional reporting (`sensor_min_interval_s`, `sensor_max_interval_s`, `sensor_delta`)**
 
 Simulates the conditional reporting behaviour of Zigbee and Z-Wave sensors. Three cooperating rules replace the simple fixed rate-limit:
 
@@ -536,13 +614,15 @@ Simulates the conditional reporting behaviour of Zigbee and Z-Wave sensors. Thre
 
 Setting all three to 0 disables Stage 6 entirely.
 
+A suppressed reading is not sent to Home Assistant, so the sensor's `last_reported` time shows the last real report. The same applies to Stage 5. Use this to test how a thermostat handles a stale sensor.
+
 **Interaction with quantisation:** the delta comparison is performed against the post-quantisation value, so Stage 4 runs first. With a quantisation step of 0.1 °C and a delta of 0.05 °C, a report fires whenever the rounded value moves to a new quantum (i.e. every full 0.1 °C step). This matches real Zigbee sensor firmware behaviour and prevents chatter at quantum boundaries.
 
 **Rounding convention:** standard half-up rounding (Python `round()`). A true temperature rise of exactly 0.05 °C will reach the next 0.1 °C quantum and cross a 0.05 °C delta threshold; a rise of 0.04 °C will not.
 
-**Mutual exclusion with Stage 5:** `sensor_update_rate` and the Zigbee parameters cannot both be non-zero simultaneously. The options flow enforces this and displays an error if both are set. Set `sensor_update_rate` to 0 when using Zigbee-style reporting.
+**Mutual exclusion with Stage 5:** `sensor_update_rate_s` and the Zigbee parameters cannot both be non-zero simultaneously. The options flow enforces this and displays an error if both are set. Set `sensor_update_rate_s` to 0 when using Zigbee-style reporting.
 
-**State restoration:** Zigbee state (last reported value and last report time) is seeded from the restored room temperature on HA restart. This prevents a spurious immediate heartbeat report on boot.
+**State restoration:** After an HA restart or reload, the sensor publishes one fresh reading from the restored simulator. The minimum, maximum and delta rules apply from that report.
 
 **Recommended values:**
 
@@ -569,7 +649,7 @@ The **Smart TRV — Zigbee** preset replaces the earlier "Smart TRV (Zigbee)" pr
 
 ## Disturbances
 
-Disturbances inject realistic time-varying inputs into the simulation. All disturbances are disabled by default (back-compatible). They are configured in step 2 of the options flow.
+Disturbances inject realistic time-varying inputs into the simulation. All disturbances are disabled by default (back-compatible). Set them during setup, or under **Configure → Disturbances**.
 
 ### External Temperature Profile (F-11)
 
@@ -592,7 +672,8 @@ A synthetic diurnal (24-hour) external temperature curve. When enabled, replaces
 - UK summer day: base = 18 °C, amplitude = 6 °C (range 12–24 °C)
 - UK shoulder season: base = 10 °C, amplitude = 4 °C
 
-**Note:** When a live `external_temperature_entity` is configured, it takes priority over this profile. The profile only applies when no live entity is available.
+**Note:** When enabled, this profile supplies outdoor temperature to the
+simulation even if a live `external_temperature_entity` is configured.
 
 ---
 
@@ -627,11 +708,17 @@ Simulates the heat generated by people and cooking/appliances. This is a disturb
 
 ### Wind and Rain Effects (F-06, F-14)
 
-Wind and rain increase the effective heat loss coefficient. Both effects are multiplicative and combine into a single weather multiplier:
+Wind and rain increase heat loss:
 
 ```
-K_eff = K_base × (1 + wind_coefficient × wind_speed) × (1 + rain_moisture_factor × rain_intensity)
+wind_factor = 1 + wind_coefficient × wind_speed
+rain_factor = 1 + rain_moisture_factor × rain_intensity
 ```
+
+| Model | Effect |
+|---|---|
+| R2C2, R2C2 + Radiator | Wind multiplies air leakage only. Rain multiplies fabric loss only. |
+| Simple, Wet Radiator | Both multiply the single K-value: `K_eff = K × wind_factor × rain_factor` |
 
 Both effects are disabled at their defaults (coefficients = 0).
 
@@ -640,11 +727,11 @@ Both effects are disabled at their defaults (coefficients = 0).
 | Key | Description | Default |
 |---|---|---|
 | `weather_wind_speed_m_s` | Current wind speed (m/s) | 0.0 |
-| `weather_wind_coefficient` | Sensitivity of K to wind speed (per m/s). 0 = disabled | 0.0 |
+| `weather_wind_coefficient` | Sensitivity of heat loss to wind speed (per m/s). 0 = disabled | 0.0 |
 | `weather_rain_intensity` | Rain intensity fraction (0 = dry, 1 = heavy) | 0.0 |
-| `weather_rain_moisture_factor` | Fractional increase in K at full rain intensity | 0.0 |
+| `weather_rain_moisture_factor` | Fractional increase in heat loss at full rain intensity | 0.0 |
 
-**Recommended values for `wind_coefficient`:** 0.02–0.10 per m/s. At Beaufort 5 (≈10 m/s) and coefficient 0.05, the wind factor is 1.50 (50% more heat loss).
+**Recommended values for `wind_coefficient`:** 0.02–0.10 per m/s for the Simple and Wet Radiator models. At Beaufort 5 (≈10 m/s) and coefficient 0.05, the wind factor is 1.50 (50% more heat loss). For the R2C2 models, use a higher value such as 0.10–0.20, because it applies to air leakage alone. At 10 m/s those values double or triple the leakage.
 
 **Recommended values for `rain_moisture_factor`:** 0.0–0.30. A value of 0.20 means heavy rain increases fabric heat loss by 20%.
 
@@ -657,15 +744,19 @@ Both effects are disabled at their defaults (coefficients = 0).
 | 5 | Fresh breeze | 8–11 |
 | 7 | Near gale | 13–16 |
 
-**Live updates:** Wind speed and rain intensity can be updated without reloading using the `heating_simulator.set_weather` service call. See [entities.md](entities.md) for the override number entities.
+**Live updates:** Wind speed and rain intensity can be updated without reloading using the `heating_simulator.set_weather` service call. See [entities.md](entities.md#with-wind-or-rain-sensitivity) for the number entities.
 
 ---
 
 ## Services
 
+The actions for running comparisons, such as `start_comparison`, are in the [agent guide](agent-guide.md).
+
 ### `heating_simulator.reset_model`
 
-Reset the simulation to a known state. All fields are optional and can be combined freely.
+Reset the simulation to a known state. All fields are optional and can be combined freely. With no fields, every node is set to the configured `initial_temperature`.
+
+Target a simulator by entity, device, area, floor or label. Without a target, the call applies to every simulator. A target that contains no simulator raises an error. The same rules apply to `set_weather`.
 
 | Field | Description |
 |---|---|

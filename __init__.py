@@ -1,7 +1,9 @@
 """Heating Simulator integration for Home Assistant."""
 from __future__ import annotations
 
+import copy
 import logging
+import math
 import time
 from datetime import timedelta
 from typing import Any
@@ -10,12 +12,14 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
 )
+from homeassistant.helpers.service import async_extract_config_entry_ids
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -23,11 +27,11 @@ from .const import (
     DOMAIN,
     # shared
     CONF_MODEL_TYPE,
-    CONF_CONTROL_MODE,
     CONF_INITIAL_TEMP,
     CONF_EXTERNAL_TEMP,
     CONF_EXTERNAL_TEMP_FIXED,
     CONF_UPDATE_INTERVAL,
+    CONF_SIMULATE_TRV,
     # simple
     CONF_HEATER_POWER,
     CONF_HEAT_LOSS_COEFF,
@@ -56,12 +60,12 @@ from .const import (
     CONF_C_ROOM_RAD,
     CONF_PIPE_DELAY,
     CONF_VALVE_CHARACTERISTIC,
+    CONF_VALVE_CURVE,
     # model types
     MODEL_SIMPLE,
     MODEL_R2C2,
     MODEL_RADIATOR,
     MODEL_R2C2_RADIATOR,
-    CONTROL_MODE_LINEAR,
     # defaults — simple
     DEFAULT_HEATER_POWER,
     DEFAULT_HEAT_LOSS_COEFF,
@@ -113,18 +117,26 @@ from .const import (
     CONF_WIND_SPEED, CONF_WIND_COEFFICIENT, CONF_RAIN_INTENSITY, CONF_RAIN_MOISTURE_FACTOR,
     DEFAULT_WIND_SPEED, DEFAULT_WIND_COEFFICIENT, DEFAULT_RAIN_INTENSITY, DEFAULT_RAIN_MOISTURE_FACTOR,
 )
-from .thermal_model import SimpleThermalModel, R2C2ThermalModel, WetRadiatorModel, R2C2RadiatorModel
+from .thermal_model import (
+    SimpleThermalModel,
+    R2C2ThermalModel,
+    WetRadiatorModel,
+    R2C2RadiatorModel,
+    parse_valve_curve,
+)
 from .disturbances import ExternalTempProfile, OccupancyProfile, WeatherProfile
+from .compensation import CompensationResult, FlowCompensation
+from .trv import Trv
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.SENSOR, Platform.NUMBER, Platform.SWITCH]
+PLATFORMS = [Platform.SENSOR, Platform.NUMBER, Platform.SWITCH, Platform.CLIMATE]
 _STORAGE_VERSION = 1
 _SAVE_DELAY_SECONDS = 30
 
 _SET_WEATHER_SERVICE_SCHEMA = vol.Schema(
     {
-        vol.Optional("device_id"): vol.Any(str, [str]),
+        **cv.TARGET_SERVICE_FIELDS,
         vol.Optional("wind_speed_m_s"): vol.All(vol.Coerce(float), vol.Range(min=0, max=50)),
         vol.Optional("rain_intensity_fraction"): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
     }
@@ -132,7 +144,7 @@ _SET_WEATHER_SERVICE_SCHEMA = vol.Schema(
 
 _RESET_SERVICE_SCHEMA = vol.Schema(
     {
-        vol.Optional("device_id"): vol.Any(str, [str]),
+        **cv.TARGET_SERVICE_FIELDS,
         vol.Optional("preset"): vol.In(
             [PRESET_COLD_START, PRESET_OVERNIGHT, PRESET_ROOM_TEMPERATURE]
         ),
@@ -141,6 +153,18 @@ _RESET_SERVICE_SCHEMA = vol.Schema(
         vol.Optional("t_rad"):    vol.Coerce(float),
     }
 )
+
+
+async def _async_target_simulators(call: ServiceCall) -> list[HeatingSimulator]:
+    """Return the targeted simulators, or every simulator without a target."""
+    simulators: dict[str, HeatingSimulator] = call.hass.data[DOMAIN]
+    if not any(str(field) in call.data for field in cv.TARGET_SERVICE_FIELDS):
+        return list(simulators.values())
+    entry_ids = await async_extract_config_entry_ids(call)
+    targeted = [sim for entry_id, sim in simulators.items() if entry_id in entry_ids]
+    if not targeted:
+        raise ServiceValidationError("The target does not include a loaded Heating Simulator")
+    return targeted
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -154,32 +178,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await simulator.async_start()
     entry.async_on_unload(entry.add_update_listener(_async_update_options))
 
-    async def _handle_reset(call) -> None:
-        """Handle the reset_model service call."""
-        target_entry_ids: set[str] | None = None
+    async def _handle_reset(call: ServiceCall) -> None:
+        for sim in await _async_target_simulators(call):
+            sim.reset_model(
+                t_room=call.data.get("t_room"),
+                t_fabric=call.data.get("t_fabric"),
+                t_rad=call.data.get("t_rad"),
+                preset=call.data.get("preset"),
+            )
 
-        target_devices = call.data.get("device_id")
-        if target_devices:
-            if isinstance(target_devices, str):
-                target_devices = [target_devices]
-            dev_reg = dr.async_get(hass)
-            target_entry_ids = set()
-            for device_id in target_devices:
-                device = dev_reg.async_get(device_id)
-                if device is None:
-                    continue
-                for entry_id in device.config_entries:
-                    if entry_id in hass.data[DOMAIN]:
-                        target_entry_ids.add(entry_id)
+    if "frontend" in hass.config.components:
+        from .runs import async_setup_page  # noqa: PLC0415 - a simulated Home Assistant has no page
 
-        for entry_id, sim in hass.data[DOMAIN].items():
-            if target_entry_ids is None or entry_id in target_entry_ids:
-                sim.reset_model(
-                    t_room=call.data.get("t_room"),
-                    t_fabric=call.data.get("t_fabric"),
-                    t_rad=call.data.get("t_rad"),
-                    preset=call.data.get("preset"),
-                )
+        await async_setup_page(hass)
 
     if not hass.services.has_service(DOMAIN, ACTION_RESET):
         hass.services.async_register(
@@ -189,29 +200,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             schema=_RESET_SERVICE_SCHEMA,
         )
 
-    async def _handle_set_weather(call) -> None:
-        """Handle the set_weather service call."""
-        target_devices = call.data.get("device_id")
-        target_entry_ids: set[str] | None = None
-        if target_devices:
-            if isinstance(target_devices, str):
-                target_devices = [target_devices]
-            dev_reg = dr.async_get(hass)
-            target_entry_ids = set()
-            for device_id in target_devices:
-                device = dev_reg.async_get(device_id)
-                if device is None:
-                    continue
-                for entry_id in device.config_entries:
-                    if entry_id in hass.data[DOMAIN]:
-                        target_entry_ids.add(entry_id)
-
-        for entry_id, sim in hass.data[DOMAIN].items():
-            if target_entry_ids is None or entry_id in target_entry_ids:
-                sim.set_weather(
-                    wind_speed_m_s=call.data.get("wind_speed_m_s"),
-                    rain_intensity_fraction=call.data.get("rain_intensity_fraction"),
-                )
+    async def _handle_set_weather(call: ServiceCall) -> None:
+        for sim in await _async_target_simulators(call):
+            sim.set_weather(
+                wind_speed_m_s=call.data.get("wind_speed_m_s"),
+                rain_intensity_fraction=call.data.get("rain_intensity_fraction"),
+            )
 
     if not hass.services.has_service(DOMAIN, ACTION_SET_WEATHER):
         hass.services.async_register(
@@ -275,6 +269,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         simulator = domain_data.get(entry.entry_id)
     if simulator is not None:
         simulator.async_stop()
+        # Finish writing before a reload can read the snapshot back.
+        await simulator.async_save_persisted_state()
     if domain_data is not None:
         domain_data.pop(entry.entry_id, None)
     # Remove the service only when the last instance is unloaded
@@ -282,6 +278,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_remove(DOMAIN, ACTION_RESET)
         hass.services.async_remove(DOMAIN, ACTION_SET_WEATHER)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the page with the last simulated room."""
+    if "frontend" in hass.config.components and not hass.config_entries.async_entries(DOMAIN):
+        from .runs import async_remove_page  # noqa: PLC0415
+
+        await async_remove_page(hass)
 
 
 async def _async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -304,6 +308,26 @@ class HeatingSimulator:
     - Publish sensors on each tick; notify controls immediately on input changes.
     """
 
+    # Settings that supply each restorable input. A saved live value is reused
+    # only while these are unchanged, so edits made in Configure take effect.
+    _INPUT_SETTINGS = {
+        "external_temperature": (
+            (CONF_EXTERNAL_TEMP_FIXED, DEFAULT_EXTERNAL_TEMP_FIXED),
+            (CONF_EXTERNAL_TEMP, ""),
+            (CONF_EXT_TEMP_PROFILE_ENABLED, DEFAULT_EXT_TEMP_PROFILE_ENABLED),
+        ),
+        "solar_irradiance": (
+            (CONF_SOLAR_FIXED, DEFAULT_SOLAR_FIXED),
+            (CONF_SOLAR_ENTITY, ""),
+        ),
+        "flow_temperature": (
+            (CONF_FLOW_TEMP, DEFAULT_FLOW_TEMP),
+            (CONF_FLOW_TEMP_ENTITY, ""),
+        ),
+        "wind_speed_m_s": ((CONF_WIND_SPEED, DEFAULT_WIND_SPEED),),
+        "rain_intensity_fraction": ((CONF_RAIN_INTENSITY, DEFAULT_RAIN_INTENSITY),),
+    }
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -315,13 +339,22 @@ class HeatingSimulator:
         self.config = config
 
         self.model_type: str = config.get(CONF_MODEL_TYPE, MODEL_SIMPLE)
-        self.control_mode: str = config.get(CONF_CONTROL_MODE, CONTROL_MODE_LINEAR)
         self.update_interval: int = int(config.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL))
 
         initial_temp = float(config.get(CONF_INITIAL_TEMP, DEFAULT_INITIAL_TEMP))
         initial_ext = float(config.get(CONF_EXTERNAL_TEMP_FIXED, DEFAULT_EXTERNAL_TEMP_FIXED))
 
         self.model = self._build_model(config, initial_temp, initial_ext)
+        self.compensation = (
+            FlowCompensation.from_config(config)
+            if self.model_type in (MODEL_RADIATOR, MODEL_R2C2_RADIATOR)
+            else None
+        )
+        self.compensation_result: CompensationResult | None = None
+        self.trv = Trv() if config.get(CONF_SIMULATE_TRV) else None
+        self._manual_flow_temperature = getattr(self.model, "flow_temperature", None)
+        self._next_compensation_time: float | None = None
+        self._unsub_compensation = None
 
         self._pwm_on: bool = False
         self._listeners: list = []
@@ -341,6 +374,7 @@ class HeatingSimulator:
         _midnight = _now.replace(hour=0, minute=0, second=0, microsecond=0)
         self._sim_time_s: float = (_now - _midnight).total_seconds()
         self._snapshot_restored: bool = False
+        self._save_pending: bool = False
         self._storage = Store[dict[str, Any]](
             hass,
             _STORAGE_VERSION,
@@ -352,6 +386,10 @@ class HeatingSimulator:
         self._ext_temp_profile  = self._build_ext_temp_profile(cfg)
         self._occupancy_profile = self._build_occupancy_profile(cfg)
         self._weather_profile   = self._build_weather_profile(cfg)
+
+    @property
+    def outdoor_profile_enabled(self) -> bool:
+        return self._ext_temp_profile.enabled
 
     @property
     def snapshot_restored(self) -> bool:
@@ -374,6 +412,7 @@ class HeatingSimulator:
                 flow_rate_max=float(cfg.get(CONF_FLOW_RATE_MAX, DEFAULT_FLOW_RATE_MAX)),
                 pipe_delay=float(cfg.get(CONF_PIPE_DELAY, DEFAULT_PIPE_DELAY)),
                 valve_characteristic=cfg.get(CONF_VALVE_CHARACTERISTIC, DEFAULT_VALVE_CHARACTERISTIC),
+                valve_curve=parse_valve_curve(cfg.get(CONF_VALVE_CURVE, "")),
                 c_air=float(cfg.get(CONF_C_AIR, DEFAULT_C_AIR)),
                 c_fabric=float(cfg.get(CONF_C_FABRIC, DEFAULT_C_FABRIC)),
                 r_fabric=float(cfg.get(CONF_R_FABRIC, DEFAULT_R_FABRIC)),
@@ -396,6 +435,7 @@ class HeatingSimulator:
                 c_room=float(cfg.get(CONF_C_ROOM_RAD, DEFAULT_C_ROOM_RAD)),
                 pipe_delay=float(cfg.get(CONF_PIPE_DELAY, DEFAULT_PIPE_DELAY)),
                 valve_characteristic=cfg.get(CONF_VALVE_CHARACTERISTIC, DEFAULT_VALVE_CHARACTERISTIC),
+                valve_curve=parse_valve_curve(cfg.get(CONF_VALVE_CURVE, "")),
                 initial_temp=initial_temp,
                 initial_external_temp=initial_ext,
             )
@@ -481,25 +521,65 @@ class HeatingSimulator:
             )
             return
 
+        saved_inputs = snapshot.get("inputs")
+        if not isinstance(saved_inputs, dict):
+            saved_inputs = {}
+        changed = {
+            name
+            for name, settings in self._configured_inputs().items()
+            if saved_inputs.get(name) != settings
+        }
+        model_state = {k: v for k, v in model_state.items() if k not in changed}
+        sim_state = {k: v for k, v in sim_state.items() if k not in changed}
+
         try:
             self.model.from_state_dict(model_state)
+            if self.compensation is not None:
+                self._manual_flow_temperature = self.model.flow_temperature
+                if "room_target_temperature" in sim_state:
+                    try:
+                        self.compensation.set_target_room_temperature(float(sim_state["room_target_temperature"]))
+                    except (TypeError, ValueError):
+                        _LOGGER.warning("Ignoring invalid stored room target for %s", self.entry.entry_id)
             if "pwm_on" in sim_state:
                 self._pwm_on = bool(sim_state["pwm_on"])
             if "sim_time_s" in sim_state:
-                self._sim_time_s = max(0.0, float(sim_state["sim_time_s"]))
+                self._sim_time_s = self._resumed_sim_time(
+                    float(sim_state["sim_time_s"]), snapshot.get("saved_at")
+                )
             if "wind_speed_m_s" in sim_state:
                 self._weather_profile.wind_speed_m_s = max(0.0, float(sim_state["wind_speed_m_s"]))
             if "rain_intensity_fraction" in sim_state:
                 self._weather_profile.rain_intensity_fraction = max(
                     0.0, min(1.0, float(sim_state["rain_intensity_fraction"]))
                 )
+            if self.trv is not None and isinstance(saved_trv := sim_state.get("trv"), dict):
+                self.trv.restore(saved_trv)
             self._snapshot_restored = True
             _LOGGER.debug("Restored persisted simulator snapshot for %s", self.entry.entry_id)
         except (TypeError, ValueError) as exc:
             _LOGGER.warning("Could not restore persisted state for %s: %s", self.entry.entry_id, exc)
 
+    def _configured_inputs(self) -> dict[str, list]:
+        """Return the settings behind each restorable input, in JSON form."""
+        return {
+            name: [self.config.get(key, default) for key, default in settings]
+            for name, settings in self._INPUT_SETTINGS.items()
+        }
+
+    def _resumed_sim_time(self, saved: float, saved_at: Any) -> float:
+        """Keep the simulated day count, but take the time of day from now.
+
+        The clock already holds today's wall-clock seconds since midnight.
+        """
+        saved_time = dt_util.parse_datetime(saved_at) if isinstance(saved_at, str) else None
+        offline = (dt_util.utcnow() - saved_time).total_seconds() if saved_time else 0.0
+        day = round((saved + max(0.0, offline) - self._sim_time_s) / 86400)
+        return self._sim_time_s + max(0, day) * 86400
+
     async def async_save_persisted_state(self) -> None:
         """Persist the current simulator runtime snapshot immediately."""
+        self._save_pending = False
         await self._storage.async_save(self._snapshot())
 
     async def async_start(self) -> None:
@@ -510,6 +590,15 @@ class HeatingSimulator:
         )
         self._sync_bound_entity_states()
         self._last_update_time = time.monotonic()
+        if self.compensation_enabled:
+            self._update_compensated_flow()
+            self._notify_listeners()
+            self._next_compensation_time = self._last_update_time + self.compensation.interval
+            self._unsub_compensation = async_track_time_interval(
+                self.hass,
+                self._async_compensation_tick,
+                timedelta(seconds=self.compensation.interval),
+            )
         self._unsub_interval = async_track_time_interval(
             self.hass,
             self._async_tick,
@@ -542,8 +631,10 @@ class HeatingSimulator:
         t_rad: float | None = None,
         preset: str | None = None,
     ) -> None:
-        """Reset the simulation to a known state."""
+        """Reset to a preset, given temperatures, or the initial temperature."""
         self._advance_to()
+        if preset is None and t_room is None and t_fabric is None and t_rad is None:
+            t_room = float(self.config.get(CONF_INITIAL_TEMP, DEFAULT_INITIAL_TEMP))
         if preset is not None and preset in RESET_PRESETS:
             p = RESET_PRESETS[preset]
             t_room   = p["t_room"]   if t_room   is None else t_room
@@ -562,6 +653,8 @@ class HeatingSimulator:
         elif t_room is not None and hasattr(self.model, "restore_radiator_temp"):
             self.model.restore_radiator_temp(float(t_room))
 
+        if self.compensation_enabled:
+            self._update_compensated_flow()
         self._notify_listeners()
         self._schedule_state_save()
 
@@ -569,9 +662,10 @@ class HeatingSimulator:
         """Stop the simulation loop and unsubscribe from input entities."""
         self._advance_to()
         self._last_update_time = None
-        self.hass.async_create_task(self.async_save_persisted_state())
         if self._unsub_interval:
             self._unsub_interval()
+        if self._unsub_compensation:
+            self._unsub_compensation()
         if self._unsub_ext_temp:
             self._unsub_ext_temp()
         if self._unsub_solar:
@@ -597,7 +691,7 @@ class HeatingSimulator:
 
     def _subscribe_flow_temp(self) -> None:
         entity_id = self.config.get(CONF_FLOW_TEMP_ENTITY, "")
-        if entity_id and hasattr(self.model, "set_flow_temperature"):
+        if entity_id and self.compensation is not None and not self.compensation_enabled:
             self._unsub_flow_temp = async_track_state_change_event(
                 self.hass, [entity_id], self._async_flow_temp_changed
             )
@@ -608,8 +702,14 @@ class HeatingSimulator:
 
     async def _async_tick(self, now) -> None:
         self._advance_to()
+        if self.trv is not None:
+            self._move_trv_valve()
         self._notify_listeners()
         self._schedule_state_save()
+
+    async def _async_compensation_tick(self, _now) -> None:
+        """Run due controller samples even when no sensor publication is due."""
+        self._advance_to()
 
     def _advance_to(self, now: float | None = None) -> None:
         """Integrate elapsed time with the inputs that held before this event."""
@@ -617,10 +717,28 @@ class HeatingSimulator:
             return  # Startup/restoration or stopped; never simulate offline time.
         if now is None:
             now = time.monotonic()
+        while self._next_compensation_time is not None and self._next_compensation_time <= now:
+            boundary = self._next_compensation_time
+            self._integrate_to(boundary)
+            self._update_compensated_flow()
+            self._next_compensation_time = boundary + self.compensation.interval
+        self._integrate_to(now)
+
+    def model_now(self):
+        """Return a copy of the model as it is at this moment, between two updates.
+
+        The simulation itself stays where it is, because an extra step would
+        change how it continues.
+        """
+        preview = copy.copy(self)
+        preview.model = copy.deepcopy(self.model)
+        preview._advance_to()
+        return preview.model
+
+    def _integrate_to(self, now: float) -> None:
         dt = now - self._last_update_time
         if dt <= 0.0:
             return
-
         # F-11: external temperature profile
         if self._ext_temp_profile.enabled:
             t_ext = self._ext_temp_profile.temperature_at(self._sim_time_s)
@@ -630,7 +748,8 @@ class HeatingSimulator:
         self.model.internal_gain_watts = self._occupancy_profile.gain_at(self._sim_time_s)
 
         # F-06, F-14: Wind and rain effects on heat loss
-        self.model.weather_k_multiplier = self._weather_profile.multiplier
+        self.model.wind_factor = self._weather_profile.wind_factor
+        self.model.rain_factor = self._weather_profile.rain_factor
 
         self._sim_time_s += dt
         self.model.step(dt)
@@ -647,6 +766,8 @@ class HeatingSimulator:
         entity_id = getattr(new_state, "entity_id", "<unknown>")
         try:
             value = float(new_state.state)
+            if not math.isfinite(value):
+                return
             self._advance_to()
             setter(value)
             self._schedule_state_save()
@@ -677,11 +798,52 @@ class HeatingSimulator:
 
     @callback
     def _async_flow_temp_changed(self, event) -> None:
-        self._apply_state_event_update(
-            event,
-            self.model.set_flow_temperature,
-            "flow temperature",
-        )
+        if not self.compensation_enabled:
+            self._apply_state_event_update(
+                event,
+                self._apply_manual_flow_temperature,
+                "flow temperature",
+            )
+
+    @property
+    def compensation_enabled(self) -> bool:
+        return self.compensation is not None and self.compensation.enabled
+
+    @property
+    def room_target_temperature(self) -> float:
+        return self.compensation.target_room_temperature
+
+    def set_room_target_temperature(self, value: float) -> None:
+        self._advance_to()
+        self.compensation.set_target_room_temperature(value)
+        self._notify_control_listeners()
+        self._schedule_state_save()
+
+    def set_manual_flow_temperature(self, value: float) -> None:
+        if self.compensation_enabled:
+            return
+        self._advance_to()
+        self._apply_manual_flow_temperature(value)
+        self._notify_control_listeners()
+        self._schedule_state_save()
+
+    def _apply_manual_flow_temperature(self, value: float) -> None:
+        self.model.set_flow_temperature(value)
+        self._manual_flow_temperature = value
+
+    def _update_compensated_flow(self) -> None:
+        outdoor = self.model.external_temperature
+        if self._ext_temp_profile.enabled:
+            outdoor = self._ext_temp_profile.temperature_at(self._sim_time_s)
+        try:
+            result = self.compensation.calculate(outdoor, self.model.temperature)
+        except ValueError:
+            _LOGGER.debug("Ignoring invalid flow compensation inputs for %s", self.entry.entry_id)
+            return
+        if result is None:
+            return
+        self.model.set_flow_temperature(result.flow_temperature)
+        self.compensation_result = result
 
     # ------------------------------------------------------------------
     # Weather control (live update without reload)
@@ -728,6 +890,30 @@ class HeatingSimulator:
         self._notify_control_listeners()
         self._schedule_state_save()
 
+    def update_trv(self, **changes: Any) -> None:
+        """Change the TRV's settings, and move its valve if they call for that."""
+        self._advance_to()
+        for name, value in changes.items():
+            setattr(self.trv, name, value)
+        if not self._move_trv_valve():
+            self._notify_control_listeners()
+            self._schedule_state_save()
+
+    def check_direct_control(self) -> None:
+        """Refuse a command to the valve while the TRV sets it, because the TRV would undo it."""
+        if self.trv is not None:
+            raise ServiceValidationError(
+                "The simulated TRV sets this valve. Use its climate entity and its opening and closing degrees, "
+                "or turn off the TRV under Configure"
+            )
+
+    def _move_trv_valve(self) -> bool:
+        position = self.trv.position(self.model.temperature)
+        if abs(position - self.power_percent) < 1e-6:
+            return False
+        self.set_linear_power(position)
+        return True
+
     @property
     def pwm_on(self) -> bool:
         return self._pwm_on or self.model.power_setpoint > 0.0
@@ -764,13 +950,22 @@ class HeatingSimulator:
             cb()
 
     def _schedule_state_save(self) -> None:
-        self._storage.async_delay_save(self._snapshot, _SAVE_DELAY_SECONDS)
+        """Save within the delay; repeated calls must not postpone the write."""
+        if not self._save_pending:
+            self._save_pending = True
+            self._storage.async_delay_save(self._pending_snapshot, _SAVE_DELAY_SECONDS)
+
+    def _pending_snapshot(self) -> dict[str, Any]:
+        """Build the delayed snapshot at write time and allow the next save."""
+        self._save_pending = False
+        return self._snapshot()
 
     def _snapshot(self) -> dict[str, Any]:
-        return {
+        snapshot = {
             "version": _STORAGE_VERSION,
             "saved_at": dt_util.utcnow().isoformat(),
             "model_type": self.model_type,
+            "inputs": self._configured_inputs(),
             "model": self.model.to_state_dict(),
             "sim": {
                 "pwm_on": self._pwm_on,
@@ -779,6 +974,14 @@ class HeatingSimulator:
                 "rain_intensity_fraction": self._weather_profile.rain_intensity_fraction,
             },
         }
+        if self.compensation is not None:
+            snapshot["sim"]["room_target_temperature"] = self.room_target_temperature
+        if self.trv is not None:
+            snapshot["sim"]["trv"] = vars(self.trv).copy()
+        if self.compensation_enabled:
+            # Derived automatic output must not become the restored manual input.
+            snapshot["model"]["flow_temperature"] = self._manual_flow_temperature
+        return snapshot
 
     def _sync_bound_entity_states(self) -> None:
         """Apply the current state of bound HA input entities on startup."""
@@ -791,10 +994,10 @@ class HeatingSimulator:
                 self.config.get(CONF_SOLAR_ENTITY, ""),
                 self.model.set_solar_irradiance,
             )
-        if hasattr(self.model, "set_flow_temperature"):
+        if self.compensation is not None and not self.compensation_enabled:
             self._apply_bound_state(
                 self.config.get(CONF_FLOW_TEMP_ENTITY, ""),
-                self.model.set_flow_temperature,
+                self._apply_manual_flow_temperature,
             )
 
     def _apply_bound_state(self, entity_id: str, setter) -> None:
@@ -804,7 +1007,9 @@ class HeatingSimulator:
         if state is None or state.state in ("unknown", "unavailable"):
             return
         try:
-            setter(float(state.state))
+            value = float(state.state)
+            if math.isfinite(value):
+                setter(value)
         except (TypeError, ValueError):
             _LOGGER.debug("Ignoring non-numeric startup state from %s", entity_id)
 

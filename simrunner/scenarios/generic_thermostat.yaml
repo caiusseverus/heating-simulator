@@ -1,0 +1,29 @@
+# Home Assistant's own generic thermostat switching an electric heater.
+duration: 1d
+seed: 42
+room:
+  model_type: simple
+  heater_power_watts: 1500
+  heat_loss_coefficient: 50
+  thermal_mass: 1500000
+  initial_temperature: 17
+  external_temperature_fixed: 5
+  update_interval_seconds: 10
+thermostat:
+  actuator: "{room:heater_switch}"
+  entries:
+    - id: generic
+      domain: generic_thermostat
+      title: Generic
+      options:
+        name: Generic
+        heater: "{room:heater_switch}"
+        target_sensor: "{room:temperature}"
+        ac_mode: false
+        cold_tolerance: 0.3
+        hot_tolerance: 0.3
+events:
+  - {at: 0, action: climate.set_hvac_mode, data: {hvac_mode: heat}}
+  - {at: 0, action: climate.set_temperature, data: {temperature: 18}}
+  - {at: 6h, action: climate.set_temperature, data: {temperature: 21}}
+  - {at: 22h, action: climate.set_temperature, data: {temperature: 18}}

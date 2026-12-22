@@ -6,9 +6,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import DOMAIN, CONTROL_MODE_PWM
+from .const import DOMAIN
 from . import HeatingSimulator
 
 
@@ -22,13 +21,14 @@ async def async_setup_entry(
     async_add_entities([HeaterSwitch(simulator, entry)])
 
 
-class HeaterSwitch(SwitchEntity, RestoreEntity):
+class HeaterSwitch(SwitchEntity):
     """
     PWM heater switch.
 
-    In PWM mode a thermostat controller turns this on/off;
-    the simulator responds as a full-power or off heater with thermal inertia.
-    The switch is also available in linear mode for hard on/off overrides.
+    A thermostat controller turns this on/off; the simulator responds as a
+    full-power or off heater with thermal inertia. It drives the same input as
+    the power number, so the most recent command to either one applies.
+    Restoring is left to the power number, which holds the exact level.
     """
 
     _attr_has_entity_name = True
@@ -48,12 +48,6 @@ class HeaterSwitch(SwitchEntity, RestoreEntity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self._unsub = self._simulator.register_listener(self._handle_update, control=True)
-        if self._simulator.snapshot_restored:
-            return
-        last_state = await self.async_get_last_state()
-        if last_state is None or last_state.state not in ("on", "off"):
-            return
-        self._simulator.set_pwm_switch(last_state.state == "on")
 
     async def async_will_remove_from_hass(self) -> None:
         if self._unsub:
@@ -68,16 +62,17 @@ class HeaterSwitch(SwitchEntity, RestoreEntity):
         return self._simulator.pwm_on
 
     async def async_turn_on(self, **kwargs) -> None:
+        self._simulator.check_direct_control()
         self._simulator.set_pwm_switch(True)
 
     async def async_turn_off(self, **kwargs) -> None:
+        self._simulator.check_direct_control()
         self._simulator.set_pwm_switch(False)
 
     @property
     def extra_state_attributes(self):
         sim = self._simulator
         attrs = {
-            "control_mode": sim.control_mode,
             "effective_power_w": round(sim.model.effective_heater_power, 1),
         }
         # heater_power_watts only exists on Simple and R2C2 models;
