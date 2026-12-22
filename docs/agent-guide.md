@@ -27,6 +27,7 @@ ha_call_service(domain="heating_simulator", service="get_comparison", data={"wai
 | `get_samples` | After the run, get temperatures, actuator and energy over time |
 | `get_debug_values` | Get internal values over time, such as SmartPI's diagnostics |
 | `search_debug_log` | Search the integrations' debug log |
+| `fit_room` | Find a simulated room like a real one with an electric heater, from its history |
 | `list_comparisons`, `stop_comparison`, `delete_comparison` | Manage runs |
 
 Where `run_id` is optional, leaving it out means the newest run.
@@ -73,6 +74,26 @@ Its current settings, with the names to use in `changes`, are in `get_options` u
 `changes` applies a setting wherever the thermostat keeps it. To change it in one integration only, nest it: `{"vtherm_smartpi": {"smart_pi_deadband": 0.1}}`.
 
 For a copied thermostat, `get_options` shows the role chosen for each entity: `room`, `outdoor`, `water` (flow temperature), `switch`, `valve`, `trv`, `trv_opening`, `trv_closing` or `remove`. Correct one with `"roles": {"sensor.example": "outdoor"}`. Check `water` in particular: SmartPI does not learn if that sensor gives a wrong temperature.
+
+## Copying a real room
+
+`fit_room` reads the history of a real room and returns a simulated room that responds similarly. It works for electric heaters only, and creates nothing.
+
+```yaml
+action: heating_simulator.fit_room
+data:
+  room: sensor.bedroom_temperature
+  outdoor: sensor.outdoor_temperature
+  heater: switch.bedroom_heater   # or a sensor of its power or energy
+  power: 1500                     # W, needed unless the heater is a power sensor
+  start: "2026-12-10 00:00:00"
+  end: "2026-12-15 00:00:00"
+```
+
+- Read `verdict` first: `good`, `rough` or `not_usable`. Pass on `problems` and `warnings` in full, because they say what is uncertain.
+- `rooms` holds `likely`, and sometimes `lighter` and `heavier`, each with its `behaviour` and `settings`. If there are several, a finding should hold in all of them.
+- To test in the room, the owner adds it under **Add Integration → Heating Simulator → Copy a real room**. Then give its name as `room` in `start_comparison`.
+- It takes some seconds. Ask for a period of three to seven days in which this heater was the only heating. [More about the method](room-copy.md)
 
 ## Comparing code versions
 

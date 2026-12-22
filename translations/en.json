@@ -6,6 +6,7 @@
         "description": "How do you want to describe the room?",
         "menu_options": {
           "profile": "Choose a building and heating type",
+          "room_copy": "Copy a real room with an electric heater",
           "custom": "Enter my own settings"
         }
       },
@@ -22,6 +23,31 @@
         },
         "data_description": {
           "simulate_trv": "For thermostats that control a TRV, such as a Versatile Thermostat over climate with direct valve control. The TRV then sets the valve, so the valve position and heater switch cannot be used directly."
+        }
+      },
+      "room_copy": {
+        "title": "Copy a real room",
+        "description": "Finds a simulated room that warms and cools like yours, from its history in Home Assistant. Choose at least two days on which this heater was the only heating, and was sometimes off for hours. This can take up to half a minute.",
+        "data": {
+          "name": "Name",
+          "room": "Room temperature",
+          "outdoor": "Outdoor temperature",
+          "heater": "Heater",
+          "heater_power": "Heater power (W)",
+          "start": "From",
+          "end": "Until"
+        },
+        "data_description": {
+          "heater": "The switch of the heater, or a sensor of its power or energy. A measured value is best, because a switch does not show when the heater's own thermostat turns it off.",
+          "heater_power": "Needed unless you choose a power sensor.",
+          "start": "Home Assistant keeps the history of a switch for 10 days, unless you changed that."
+        }
+      },
+      "room_copy_result": {
+        "title": "Your copied room",
+        "description": "{summary}",
+        "data": {
+          "version": "Create"
         }
       },
       "custom": {
@@ -64,6 +90,7 @@
           "r_fabric": "Air-to-fabric thermal resistance (°C/W)",
           "r_ext": "Fabric-to-outside thermal resistance (°C/W)",
           "r_infiltration": "Infiltration / ventilation resistance (°C/W)",
+          "thermal_inertia": "Heater warm-up time constant (seconds)",
           "window_area_m2": "Window area (m²)",
           "window_transmittance": "Window solar transmittance (0–1)",
           "solar_irradiance_entity": "Solar irradiance entity (optional)",
@@ -137,7 +164,9 @@
       "cooling_tau_out_of_range": "With the other room settings, the cooling time constant must be between {min_tau} and {max_tau} minutes. Adjust it, or change the thermal masses or infiltration resistance.",
       "invalid_valve_curve": "Enter comma-separated position:flow pairs from 0:0 to 100:100. Use percentages from 0 to 100, with strictly increasing positions and flow that stays the same or increases.",
       "unsuitable_profile": "That heating cannot keep this building warm. Choose another combination.",
-      "trv_needs_water": "A TRV needs water heating. Choose another heating type, or leave the TRV out."
+      "trv_needs_water": "A TRV needs water heating. Choose another heating type, or leave the TRV out.",
+      "no_room_history": "{problem}",
+      "room_not_usable": "This history cannot be used. {problem}"
     }
   },
   "options": {
@@ -169,6 +198,7 @@
         "title": "Thermal Model Parameters",
         "description": "Physical parameters for the current model type. Calibration fields are optional — leave at 0 to keep existing values.",
         "data": {
+          "thermal_inertia": "Heater warm-up time constant (seconds)",
           "flow_rate_max_kg_s": "Maximum water flow rate (kg/s)",
           "valve_characteristic": "Valve flow characteristic",
           "valve_curve": "Custom valve flow curve (optional)",
@@ -211,6 +241,7 @@
           "ext_temp_profile_amplitude": "Daily temperature swing amplitude (°C)",
           "ext_temp_profile_min_hour": "Hour of daily temperature minimum (0–24)",
           "ext_temp_profile_max_hour": "Hour of daily temperature maximum (0–24)",
+          "extra_heat_watts": "Constant extra heat (W)",
           "occupancy_enabled": "Enable occupancy simulation",
           "occupancy_max_occupants": "Maximum number of occupants",
           "occupancy_cooking_power_w": "Cooking heat gain (W)",

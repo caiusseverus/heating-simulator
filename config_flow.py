@@ -1,6 +1,6 @@
 """Config flow for Heating Simulator.
 
-Setup flow  (2 steps):
+Setup flow  (menu: room profile, copy of a real room, or own settings in 2 steps):
   1. user          — name, model type, initial/external temperature, update interval
   2. model params  — model-specific physics parameters (step name depends on model type)
 
@@ -15,15 +15,20 @@ Options flow (menu-driven, all sections re-editable):
 from __future__ import annotations
 
 import math
+from datetime import timedelta
 from typing import Any
 import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers import selector
+from homeassistant.util import dt as dt_util
 
 from .compensation import CompensationConfigError, FlowCompensation
 from . import profiles
+from .room_fit import GOOD, UNUSABLE, Result
+from .room_history import SWITCHES, RoomHistoryError, async_fit_room
 from .const import (
     DOMAIN,
     CONF_MODEL_TYPE,
@@ -136,9 +141,9 @@ from .const import (
     DEFAULT_EXT_TEMP_PROFILE_ENABLED, DEFAULT_EXT_TEMP_BASE, DEFAULT_EXT_TEMP_AMPLITUDE,
     DEFAULT_EXT_TEMP_MIN_HOUR, DEFAULT_EXT_TEMP_MAX_HOUR,
     # occupancy
-    CONF_OCCUPANCY_ENABLED, CONF_OCCUPANCY_MAX_OCCUPANTS, CONF_OCCUPANCY_COOKING_POWER,
+    CONF_EXTRA_HEAT, CONF_OCCUPANCY_ENABLED, CONF_OCCUPANCY_MAX_OCCUPANTS, CONF_OCCUPANCY_COOKING_POWER,
     CONF_OCCUPANCY_COOKING_DURATION, CONF_OCCUPANCY_COOKING_EVENTS_PER_DAY, CONF_OCCUPANCY_SEED,
-    DEFAULT_OCCUPANCY_ENABLED, DEFAULT_OCCUPANCY_MAX_OCCUPANTS, DEFAULT_OCCUPANCY_COOKING_POWER,
+    DEFAULT_EXTRA_HEAT, DEFAULT_OCCUPANCY_ENABLED, DEFAULT_OCCUPANCY_MAX_OCCUPANTS, DEFAULT_OCCUPANCY_COOKING_POWER,
     DEFAULT_OCCUPANCY_COOKING_DURATION, DEFAULT_OCCUPANCY_COOKING_EVENTS_PER_DAY, DEFAULT_OCCUPANCY_SEED,
     # weather
     CONF_WIND_SPEED, CONF_WIND_COEFFICIENT, CONF_RAIN_INTENSITY, CONF_RAIN_MOISTURE_FACTOR,
@@ -231,6 +236,9 @@ STEP_R2C2_SCHEMA = vol.Schema({
     ),
     vol.Required(CONF_R_INF, default=DEFAULT_R_INF): vol.All(
         vol.Coerce(float), vol.Range(min=0.001, max=10.0)
+    ),
+    vol.Required(CONF_THERMAL_INERTIA, default=DEFAULT_THERMAL_INERTIA): vol.All(
+        vol.Coerce(float), vol.Range(min=0, max=3600)
     ),
     vol.Required(CONF_WINDOW_AREA, default=DEFAULT_WINDOW_AREA): vol.All(
         vol.Coerce(float), vol.Range(min=0, max=100)
@@ -402,6 +410,9 @@ def _r2c2_model_schema(cfg: dict) -> vol.Schema:
         ),
         vol.Required(CONF_R_INF, default=float(_g(cfg, CONF_R_INF, DEFAULT_R_INF))): vol.All(
             vol.Coerce(float), vol.Range(min=0.001, max=10.0)
+        ),
+        vol.Required(CONF_THERMAL_INERTIA, default=float(_g(cfg, CONF_THERMAL_INERTIA, DEFAULT_THERMAL_INERTIA))): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=3600)
         ),
         vol.Required(CONF_WINDOW_AREA, default=float(_g(cfg, CONF_WINDOW_AREA, DEFAULT_WINDOW_AREA))): vol.All(
             vol.Coerce(float), vol.Range(min=0, max=100)
@@ -629,6 +640,9 @@ def _disturbances_options_schema(cfg: dict) -> vol.Schema:
             vol.Coerce(float), vol.Range(min=0, max=24)
         ),
         # Occupancy and internal heat gain
+        vol.Optional(CONF_EXTRA_HEAT, default=float(_g(cfg, CONF_EXTRA_HEAT, DEFAULT_EXTRA_HEAT))): vol.All(
+            vol.Coerce(float), vol.Range(min=-5000, max=5000)
+        ),
         vol.Optional(CONF_OCCUPANCY_ENABLED, default=bool(_g(cfg, CONF_OCCUPANCY_ENABLED, DEFAULT_OCCUPANCY_ENABLED))): bool,
         vol.Optional(CONF_OCCUPANCY_MAX_OCCUPANTS, default=int(_g(cfg, CONF_OCCUPANCY_MAX_OCCUPANTS, DEFAULT_OCCUPANCY_MAX_OCCUPANTS))): vol.All(
             vol.Coerce(int), vol.Range(min=0, max=20)
@@ -695,6 +709,35 @@ def _thermal_model_schema_for_cfg(cfg: dict) -> vol.Schema:
     return _simple_model_schema(cfg)
 
 
+_COPY_NAMES = {"likely": "Likely room", "lighter": "Lighter room", "heavier": "Heavier room"}
+
+
+def _copy_summary(result: Result) -> str:
+    """Describe a copied room, as Markdown."""
+    lines = [
+        "**Good copy.**" if result.verdict == GOOD else "**Rough copy.** Compare thermostats in it, but do not trust the exact values.",
+        *(f"- {warning}" for warning in result.warnings),
+    ]
+    if result.left_out:
+        lines.append(f"- {len(result.left_out)} times were left out, because the room warmed while the heater was off.")
+    table = [
+        "", "| | " + " | ".join(_COPY_NAMES[name] for name in result.rooms) + " |", "|---" * (len(result.rooms) + 1) + "|",
+    ]
+    for label, key, unit in (
+        ("Rise in 1 h at full power", "rise_in_1h", "°C"), ("Drop 3 h after switching off", "drop_in_3h", "°C"),
+        ("Power to hold 20 °C", "holding_watts", "W"), ("Heater delay", "heater_lag_minutes", "min"),
+    ):
+        digits = 0 if unit == "W" else 1
+        values = (f"{room['behaviour'][key]:.{digits}f} {unit}" for room in result.rooms.values())
+        table.append(f"| {label} | " + " | ".join(values) + " |")
+    if guess := result.prediction:
+        table += ["", (
+            f"On days it had not seen, the room was typically {guess['room']} °C out. Assuming no change was "
+            f"{guess['no_change']} °C out."
+        )]
+    return "\n".join(lines + table)
+
+
 # ---------------------------------------------------------------------------
 # Config flow (initial setup)
 # ---------------------------------------------------------------------------
@@ -706,10 +749,11 @@ class HeatingSimulatorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self):
         self._setup_data: dict[str, Any] = {}
+        self._copy: Result | None = None
 
     async def async_step_user(self, user_input=None) -> FlowResult:
         """Choose between a ready-made room and entering every setting."""
-        return self.async_show_menu(step_id="user", menu_options=["profile", "custom"])
+        return self.async_show_menu(step_id="user", menu_options=["profile", "room_copy", "custom"])
 
     async def async_step_profile(self, user_input=None) -> FlowResult:
         """Create a room from a building and heating type."""
@@ -738,6 +782,56 @@ class HeatingSimulatorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         })
         return self.async_show_form(
             step_id="profile", data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors
+        )
+
+    async def async_step_room_copy(self, user_input=None) -> FlowResult:
+        """Read the history of a real room and fit a simulated one to it."""
+        errors, problem = {}, ""
+        if user_input is not None:
+            try:
+                start, end = (dt_util.parse_datetime(user_input[key]) for key in ("start", "end"))
+                self._copy, _ = await async_fit_room(
+                    self.hass, room=user_input["room"], outdoor=user_input["outdoor"], heater=user_input["heater"],
+                    start=start, end=end, power=user_input.get("heater_power"),
+                )
+            except RoomHistoryError as err:
+                errors["base"], problem = "no_room_history", str(err)
+            else:
+                if self._copy.verdict != UNUSABLE:
+                    self._setup_data = {"name": user_input["name"]}
+                    return await self.async_step_room_copy_result()
+                errors["base"], problem = "room_not_usable", " ".join(self._copy.problems)
+        now = dt_util.now().replace(minute=0, second=0, microsecond=0)
+        temperature = selector.EntitySelector({"domain": "sensor", "device_class": "temperature"})
+        schema = vol.Schema({
+            vol.Required("name", default="Copied Room"): str,
+            vol.Required("room"): temperature,
+            vol.Required("outdoor"): temperature,
+            vol.Required("heater"): selector.EntitySelector({"filter": [
+                {"domain": list(SWITCHES)}, {"domain": "sensor", "device_class": ["power", "energy"]},
+            ]}),
+            vol.Optional("heater_power"): vol.All(vol.Coerce(float), vol.Range(min=50, max=20000)),
+            vol.Required("start", default=f"{now - timedelta(days=7):%Y-%m-%d %H:%M:%S}"): selector.DateTimeSelector(),
+            vol.Required("end", default=f"{now:%Y-%m-%d %H:%M:%S}"): selector.DateTimeSelector(),
+        })
+        return self.async_show_form(
+            step_id="room_copy", data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors,
+            description_placeholders={"problem": problem},
+        )
+
+    async def async_step_room_copy_result(self, user_input=None) -> FlowResult:
+        """Show how good the copy is, and create the chosen room."""
+        rooms = self._copy.rooms
+        if user_input is not None:
+            name = self._setup_data["name"]
+            settings = rooms[user_input["version"]]["settings"]
+            return self.async_create_entry(title=name, data={**settings, "name": name})
+        return self.async_show_form(
+            step_id="room_copy_result",
+            data_schema=vol.Schema({
+                vol.Required("version", default="likely"): vol.In({key: _COPY_NAMES[key] for key in rooms})
+            }),
+            description_placeholders={"summary": _copy_summary(self._copy)},
         )
 
     async def async_step_custom(self, user_input=None) -> FlowResult:

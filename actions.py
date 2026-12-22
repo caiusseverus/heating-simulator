@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import dataclasses
 import gzip
 import json
 import re
@@ -19,10 +20,11 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.service import async_register_admin_service
 
 from .const import DOMAIN
+from .room_history import RoomHistoryError, async_fit_room
 from .runs import DATA_RUNS, REQUEST_SCHEMA, RunError, RunManager, available, default_jobs
 from .thermostats import TEMPLATES, existing
 
@@ -49,6 +51,14 @@ _START_FIELDS = {
     }],
     # REQUEST_SCHEMA checks these.
     **{vol.Optional(key): object for key in (*_DEFAULTS, "jobs", "targets", "room_changes")},
+}
+_FIT_FIELDS = {
+    vol.Required("room"): cv.entity_id,
+    vol.Required("outdoor"): cv.entity_id,
+    vol.Required("heater"): cv.entity_id,
+    vol.Required("start"): cv.datetime,
+    vol.Required("end"): cv.datetime,
+    vol.Optional("power"): vol.All(vol.Coerce(float), vol.Range(min=50, max=20000)),
 }
 _RUN = {vol.Optional("run_id"): str}
 _PART = {
@@ -260,7 +270,7 @@ def async_register_actions(hass: HomeAssistant) -> None:
         async def handle(call: ServiceCall) -> dict[str, Any] | None:
             try:
                 return await handler(call.data)
-            except RunError as err:
+            except (RunError, RoomHistoryError) as err:
                 raise ServiceValidationError(str(err)) from err
 
         async_register_admin_service(hass, DOMAIN, name, handle, vol.Schema(fields or {}), response)
@@ -276,6 +286,10 @@ def async_register_actions(hass: HomeAssistant) -> None:
             for item in options["existing"]
         ]
         return {**options, "defaults": {**_DEFAULTS, "jobs": default_jobs()}}
+
+    async def fit_room(data) -> dict[str, Any]:
+        result, read = await async_fit_room(hass, **data)
+        return {**read, **dataclasses.asdict(result)}
 
     async def start_comparison(data) -> dict[str, Any]:
         manager = _manager(hass)
@@ -353,12 +367,13 @@ def async_register_actions(hass: HomeAssistant) -> None:
         **_PART, vol.Optional("entity_id"): str, vol.Optional("fields"): [str],
         vol.Optional("only_changes", default=False): bool,
     })
+    register("fit_room", fit_room, _FIT_FIELDS)
     register("search_debug_log", search_debug_log, {**_PART, vol.Required("pattern"): str})
 
 
 ACTIONS = (
     "get_agent_guide", "get_options", "start_comparison", "get_comparison", "list_comparisons", "stop_comparison",
-    "delete_comparison", "get_samples", "get_debug_values", "search_debug_log",
+    "delete_comparison", "get_samples", "get_debug_values", "search_debug_log", "fit_room",
 )
 
 

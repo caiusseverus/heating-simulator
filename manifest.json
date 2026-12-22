@@ -4,7 +4,8 @@
   "after_dependencies": [
     "frontend",
     "http",
-    "panel_custom"
+    "panel_custom",
+    "recorder"
   ],
   "codeowners": [
     "@caiusseverus"

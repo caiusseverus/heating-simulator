@@ -130,7 +130,9 @@ First-order lag time constant τ on heater output (seconds). Models the thermal 
 
 **Default:** 0 (instant response).
 
-**When to use:** Set to 60–300 s for an electric panel heater or convector that takes a minute or two to reach full output after switching on. Leave at 0 for a direct electric element (e.g. underfloor) or for simplicity.
+**When to use:** Set to 60–300 s for an electric panel heater or convector that takes a minute or two to reach full output after switching on. Leave at 0 for a direct electric element (e.g. underfloor) or for simplicity. An oil-filled heater can take 600 s or more.
+
+The R2C2 model has the same setting.
 
 ---
 
@@ -674,6 +676,14 @@ A synthetic diurnal (24-hour) external temperature curve. When enabled, replaces
 
 **Note:** When enabled, this profile supplies outdoor temperature to the
 simulation even if a live `external_temperature_entity` is configured.
+
+---
+
+### Constant extra heat
+
+`extra_heat_watts` adds a constant amount of heat to the air, for example from a warmer neighbouring room or appliances that are always on. It can be negative, for a colder neighbour. A [copied room](room-copy.md) uses it for heat that nothing recorded.
+
+**Default:** 0. **Range:** -5000 to 5000 W.
 
 ---
 

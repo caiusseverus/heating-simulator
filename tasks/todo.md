@@ -358,3 +358,23 @@ Scope: review only; no runtime code changed.
 ## Review
 
 - 112 tests pass. The reviewer's wind example gives 17.53, 14.86 and 13.74 °C, as expected.
+
+# Copy a real room, electric heaters (2026-12-22)
+
+Goal: turn a real room's history into a simulated room that responds similarly, and refuse when the data is not good enough. The study is kept outside the repository.
+
+- [x] Add heater lag to the `r2c2` model and constant extra heat to all models
+- [x] Build the fitter, `room_fit.py`, with tests
+- [x] Set its limits using synthetic rooms, then check the real rooms
+- [x] Read history and statistics from Home Assistant, `room_history.py`
+- [x] Add the "Copy a real room" form and the `fit_room` action
+- [x] Closed-loop test, and tests in a temporary Home Assistant
+- [x] Update the documents and the proposal
+
+## Review
+
+- Sound records, 64 synthetic rooms with neighbours, sun and people: the one-hour rise is within 5% for the middle 80%, and every room was called good.
+- Closed loop, 40 other rooms, share within 20%: on/off thermostat 95% for warm-up and energy. Simple proportional thermostat 78% for warm-up and 95% for energy, so the warm-up target is missed there.
+- Versatile Thermostat with TPI and SmartPI gives nearly the same scores in an original room and its copy.
+- Missed: 17 to 22 October is rough with a warning, not refused. A wrong heater power is accepted, because temperatures cannot show it.
+- Not checked: a real metered heater, and the form in a browser.

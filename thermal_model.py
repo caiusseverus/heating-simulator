@@ -66,6 +66,19 @@ def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
+def lagged_power(power: float, target: float, tau: float, dt: float) -> tuple[float, float]:
+    """Return a heater's average output over a step and its output at the end.
+
+    First-order lag, solved exactly. The average is what the room receives, so
+    the energy of a pulse does not depend on the tick length.
+    """
+    if tau <= 0:
+        return target, target
+    ratio = dt / tau
+    offset = power - target
+    return target - offset * math.expm1(-ratio) / ratio, target + offset * math.exp(-ratio)
+
+
 def _split_node_rates(capacitance: float, *terms: float) -> tuple[float, float, float]:
     """Return heating, loss, and net rates from signed node heat-flow terms."""
     if capacitance <= 0:
@@ -338,17 +351,9 @@ class SimpleThermalModel:
         self.net_heat_rate = self.heating_rate - self.heat_loss_rate
 
     def _integrate(self, dt: float) -> None:
-        target = self.power_setpoint * self.heater_power_watts
-        if self.thermal_inertia_tau > 0:
-            # Exact first-order lag. The room receives the average power over the
-            # step, so the energy of a pulse does not depend on the tick length.
-            ratio = dt / self.thermal_inertia_tau
-            offset = self.effective_heater_power - target
-            average_power = target - offset * math.expm1(-ratio) / ratio
-            self.effective_heater_power = target + offset * math.exp(-ratio)
-        else:
-            average_power = target
-            self.effective_heater_power = target
+        average_power, self.effective_heater_power = lagged_power(
+            self.effective_heater_power, self.power_setpoint * self.heater_power_watts, self.thermal_inertia_tau, dt
+        )
         self.delivered_joules += average_power * dt
         # F-06/F-14: apply weather multiplier to effective K before computing loss
         k_eff = self.heat_loss_coeff * self.weather_k_multiplier
@@ -423,6 +428,8 @@ class R2C2ThermalModel:
     R_fab ≈ 0.005   good internal coupling (small room, lots of surfaces)
     R_ext ≈ 0.02    moderate insulation (~50 W/°C loss via fabric)
     R_inf ≈ 0.067   ~0.5 ACH infiltration in 100 m³ room
+
+    thermal_inertia_tau : first-order lag τ for heater output (s). 0 = instant.
     """
 
     def __init__(
@@ -438,8 +445,10 @@ class R2C2ThermalModel:
         initial_temp: float = 18.0,
         initial_external_temp: float = 5.0,
         initial_solar: float = 0.0,
+        thermal_inertia_tau: float = 0.0,
     ):
         self.heater_power_watts = heater_power_watts
+        self.thermal_inertia_tau = thermal_inertia_tau
         self.c_air = c_air
         self.c_fabric = c_fabric
         self.r_fabric = r_fabric
@@ -542,9 +551,10 @@ class R2C2ThermalModel:
     SOLAR_FABRIC_FRACTION = 0.9
 
     def _euler(self, dt: float) -> None:
-        # Heater — instant (no lag in R2C2; use radiator model for lag)
-        self.effective_heater_power = self.power_setpoint * self.heater_power_watts
-        self.delivered_joules += self.effective_heater_power * dt
+        heater_power, self.effective_heater_power = lagged_power(
+            self.effective_heater_power, self.power_setpoint * self.heater_power_watts, self.thermal_inertia_tau, dt
+        )
+        self.delivered_joules += heater_power * dt
 
         # Solar gain — split between fabric (90%) and air (10%)
         q_solar_total = self.solar_irradiance * self.window_area * self.window_transmittance
@@ -564,7 +574,7 @@ class R2C2ThermalModel:
 
         # F-05: internal gain (occupancy + cooking) enters the air node
         dT_air = (
-            self.effective_heater_power + self.internal_gain_watts
+            heater_power + self.internal_gain_watts
             + q_solar_air + q_fab_to_air - q_inf
         ) / self.c_air
 

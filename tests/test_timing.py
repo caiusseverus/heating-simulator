@@ -129,6 +129,7 @@ class CoordinatorTimingTests(unittest.TestCase):
         sim._listeners = []
         sim._control_listeners = []
         sim._ext_temp_profile = SimpleNamespace(enabled=False)
+        sim._extra_heat = 0.0
         sim._occupancy_profile = SimpleNamespace(gain_at=lambda _: 0.0)
         sim._weather_profile = SimpleNamespace(wind_factor=1.0, rain_factor=1.0)
         sim._schedule_state_save = lambda: None
@@ -248,9 +249,10 @@ class CoordinatorTimingTests(unittest.TestCase):
         # None of these has reached the model yet.
         sim._weather_profile = SimpleNamespace(wind_factor=2.0, rain_factor=1.5)
         sim._occupancy_profile = SimpleNamespace(gain_at=lambda seconds: seconds)
+        sim._extra_heat = 40.0
         sim._ext_temp_profile = SimpleNamespace(enabled=True, temperature_at=lambda seconds: -seconds / 10)
         self.check_preview(sim, clock, 120.0)
-        self.assertEqual((sim.model.wind_factor, sim.model.internal_gain_watts), (2.0, 60.0))
+        self.assertEqual((sim.model.wind_factor, sim.model.internal_gain_watts), (2.0, 100.0))
 
     def test_linear_changes_integrate_previous_power(self):
         sim, clock = self.make_simulator()
@@ -335,6 +337,7 @@ class RadiatorCompensationTimingTests(unittest.TestCase):
         sim._ext_temp_profile = SimpleNamespace(
             enabled=outdoor_profile is not None, temperature_at=outdoor_profile,
         )
+        sim._extra_heat = 0.0
         sim._occupancy_profile = SimpleNamespace(gain_at=lambda _: 0.0)
         sim._weather_profile = SimpleNamespace(
             wind_factor=1.0, rain_factor=1.0, wind_speed_m_s=0.0, rain_intensity_fraction=0.0,

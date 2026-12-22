@@ -15,6 +15,7 @@ A custom integration providing physics-based room thermal models for testing and
 - **Service calls** — `reset_model` to set known initial conditions, `set_weather` to update wind and rain live
 - **State restoration** — the full simulator state is saved every 30 seconds and on shutdown, then restored on restart
 - **Room profiles** — [seven building types and four kinds of heating](docs/room-profiles.md), calculated from published data
+- **Copy of a real room** — [find a simulated room that responds like yours](docs/room-copy.md) from the history of an electric heater
 - **Side-by-side comparisons** — a [sidebar page](docs/page.md) that runs thermostats faster than real time
 - **Automated testing** — [Home Assistant actions](docs/agent-guide.md) that let an agent run comparisons and read scores and debug values, for example [through ha-mcp](#testing-with-an-agent)
 - **Simulated TRV** — a climate entity with opening and closing degrees, like a Sonoff TRVZB, for [setting up a Versatile Thermostat over climate](docs/usage-examples.md#versatile-thermostat-over-climate-with-direct-valve-control) without the hardware
@@ -92,6 +93,7 @@ For model-specific parameters, calibration, sensor imperfection, and disturbance
 | [docs/configuration.md](docs/configuration.md) | All configuration parameters with descriptions and recommended values |
 | [docs/entities.md](docs/entities.md) | Full entity reference (sensors, numbers, switches, simulated TRV) |
 | [docs/room-profiles.md](docs/room-profiles.md) | Building and heating types, how they were checked, and their limits |
+| [docs/room-copy.md](docs/room-copy.md) | Copying a real room from its history, how well it works, and its limits |
 | [docs/page.md](docs/page.md) | Comparing thermostats from the sidebar |
 | [docs/agent-guide.md](docs/agent-guide.md) | Running comparisons through Home Assistant actions, for agents and scripts |
 | [docs/simrunner.md](docs/simrunner.md) | The same comparisons from the command line |

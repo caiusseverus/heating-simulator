@@ -109,9 +109,9 @@ from .const import (
     DEFAULT_EXT_TEMP_PROFILE_ENABLED, DEFAULT_EXT_TEMP_BASE, DEFAULT_EXT_TEMP_AMPLITUDE,
     DEFAULT_EXT_TEMP_MIN_HOUR, DEFAULT_EXT_TEMP_MAX_HOUR,
     # F-05 occupancy
-    CONF_OCCUPANCY_ENABLED, CONF_OCCUPANCY_MAX_OCCUPANTS, CONF_OCCUPANCY_COOKING_POWER,
+    CONF_EXTRA_HEAT, CONF_OCCUPANCY_ENABLED, CONF_OCCUPANCY_MAX_OCCUPANTS, CONF_OCCUPANCY_COOKING_POWER,
     CONF_OCCUPANCY_COOKING_DURATION, CONF_OCCUPANCY_COOKING_EVENTS_PER_DAY, CONF_OCCUPANCY_SEED,
-    DEFAULT_OCCUPANCY_ENABLED, DEFAULT_OCCUPANCY_MAX_OCCUPANTS, DEFAULT_OCCUPANCY_COOKING_POWER,
+    DEFAULT_EXTRA_HEAT, DEFAULT_OCCUPANCY_ENABLED, DEFAULT_OCCUPANCY_MAX_OCCUPANTS, DEFAULT_OCCUPANCY_COOKING_POWER,
     DEFAULT_OCCUPANCY_COOKING_DURATION, DEFAULT_OCCUPANCY_COOKING_EVENTS_PER_DAY, DEFAULT_OCCUPANCY_SEED,
     # F-06, F-14 weather
     CONF_WIND_SPEED, CONF_WIND_COEFFICIENT, CONF_RAIN_INTENSITY, CONF_RAIN_MOISTURE_FACTOR,
@@ -384,6 +384,7 @@ class HeatingSimulator:
         # Disturbance profiles — rebuilt from config on each reload.
         cfg = config
         self._ext_temp_profile  = self._build_ext_temp_profile(cfg)
+        self._extra_heat = float(cfg.get(CONF_EXTRA_HEAT, DEFAULT_EXTRA_HEAT))
         self._occupancy_profile = self._build_occupancy_profile(cfg)
         self._weather_profile   = self._build_weather_profile(cfg)
 
@@ -452,6 +453,7 @@ class HeatingSimulator:
                 initial_temp=initial_temp,
                 initial_external_temp=initial_ext,
                 initial_solar=float(cfg.get(CONF_SOLAR_FIXED, DEFAULT_SOLAR_FIXED)),
+                thermal_inertia_tau=float(cfg.get(CONF_THERMAL_INERTIA, DEFAULT_THERMAL_INERTIA)),
             )
         else:  # MODEL_SIMPLE
             return SimpleThermalModel(
@@ -745,7 +747,7 @@ class HeatingSimulator:
             self.model.set_external_temperature(t_ext)
 
         # F-05: Occupancy / internal gain
-        self.model.internal_gain_watts = self._occupancy_profile.gain_at(self._sim_time_s)
+        self.model.internal_gain_watts = self._extra_heat + self._occupancy_profile.gain_at(self._sim_time_s)
 
         # F-06, F-14: Wind and rain effects on heat loss
         self.model.wind_factor = self._weather_profile.wind_factor

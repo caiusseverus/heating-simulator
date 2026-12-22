@@ -1,10 +1,17 @@
 # What's new
 
-Version 1.1.0, compared with 1.0.0.
+## Not yet released
+
+- **Copy a real room.** Create a simulated room that warms and cools like yours, from the history of an electric heater, a thermometer and an outdoor sensor. It says how far to trust the result, and refuses history that does not add up. [Guide](room-copy.md)
+- **Heater delay in the R2C2 model**, for heaters that are slow to warm up, and **constant extra heat** in every model. Both are off by default.
+
+## Version 1.1.0
+
+Compared with 1.0.0.
 
 You can now test a thermostat over several simulated days in minutes, compare settings side by side, and see why an algorithm did what it did. No real heating hardware is needed.
 
-## New features
+### New features
 
 - **Fast comparisons.** Run up to six thermostats in the same simulated room, with repeats and scores for accuracy, overshoot, energy and valve movements. Each run uses the real thermostat code in its own temporary Home Assistant. Four three-day SmartPI runs took under three minutes on a mini-PC.
 - **Heating Simulator page.** Set up and read comparisons from the sidebar. Use default thermostats, or copy your own and change some settings. Your thermostats are never altered. [Guide](page.md)
@@ -16,7 +23,7 @@ You can now test a thermostat over several simulated days in minutes, compare se
 - **Room profiles.** Choose from seven building types and four kinds of heating, calculated from published data. [Details and limits](room-profiles.md)
 - **Radiator controls.** Set a custom [valve flow curve](configuration.md#valve_curve), and adjust the flow temperature by [weather, load or both](configuration.md#flow-temperature-compensation).
 
-## Fixes
+### Fixes
 
 - **Restarts:** the room's state is saved reliably, and settings changed under Configure are no longer overwritten by old values.
 - **Radiators:** heat output now follows the water flow, and pipe delay and return temperature are modelled correctly.
@@ -25,12 +32,12 @@ You can now test a thermostat over several simulated days in minutes, compare se
 - **Calibration:** the R2C2 models now match the cooling time you enter.
 - **Sensors:** a simulated sensor that skips a report no longer looks freshly updated, so stale sensors can be tested.
 
-## Before you update
+### Before you update
 
 - **Results will differ** from earlier versions for radiator rooms, and for R2C2 rooms that use wind or rain. Repeat old tests before comparing with them.
 - Install or update [through HACS](../README.md#installation), or copy the whole `heating_simulator` folder, including its subfolders. Then restart Home Assistant.
 
-## Known limits
+### Known limits
 
 - Results come from a model. Confirm important findings on a real radiator.
 - Thermostats that control another thermostat can be compared only if they are Versatile Thermostats that set the valve directly.

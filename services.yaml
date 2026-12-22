@@ -383,3 +383,50 @@ search_debug_log:
       example: 'smartpi.*(calibration|deadtime)'
       selector:
         text:
+
+fit_room:
+  name: Copy a real room
+  description: >
+    Find a simulated room that warms and cools like a real one with an electric
+    heater, from its history. Reads the history only, and creates nothing. Returns
+    a verdict (good, rough or not_usable), the reasons, and up to three rooms.
+  fields:
+    room:
+      description: Temperature sensor of the room.
+      required: true
+      selector:
+        entity:
+          domain: sensor
+          device_class: temperature
+    outdoor:
+      description: Outdoor temperature sensor.
+      required: true
+      selector:
+        entity:
+          domain: sensor
+          device_class: temperature
+    heater:
+      description: The switch of the heater, or a sensor of its power or energy.
+      required: true
+      selector:
+        entity:
+    power:
+      description: Power of the heater in watts. Needed unless the heater is given as a power sensor.
+      required: false
+      example: 2000
+      selector:
+        number:
+          min: 50
+          max: 20000
+          unit_of_measurement: W
+          mode: box
+    start:
+      description: Start of the period, at least 36 hours before the end.
+      required: true
+      selector:
+        datetime:
+    end:
+      description: End of the period.
+      required: true
+      selector:
+        datetime:

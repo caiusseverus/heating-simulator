@@ -18,7 +18,7 @@ CONF_SIMULATE_TRV = "simulate_trv"  # radiator models only in the forms
 CONF_HEATER_POWER = "heater_power_watts"
 CONF_HEAT_LOSS_COEFF = "heat_loss_coefficient"
 CONF_THERMAL_MASS = "thermal_mass"
-CONF_THERMAL_INERTIA = "thermal_inertia"
+CONF_THERMAL_INERTIA = "thermal_inertia"  # also used by r2c2
 
 # ---------------------------------------------------------------------------
 # Config keys — R2C2 + solar gain model
@@ -201,6 +201,7 @@ DEFAULT_EXT_TEMP_MAX_HOUR        = 14.5
 # ---------------------------------------------------------------------------
 # Config keys — F-05  Occupancy and internal heat gain
 # ---------------------------------------------------------------------------
+CONF_EXTRA_HEAT                    = "extra_heat_watts"  # constant, on top of occupancy
 CONF_OCCUPANCY_ENABLED             = "occupancy_enabled"
 CONF_OCCUPANCY_MAX_OCCUPANTS       = "occupancy_max_occupants"      # persons
 CONF_OCCUPANCY_COOKING_POWER       = "occupancy_cooking_power_w"    # W
@@ -209,6 +210,7 @@ CONF_OCCUPANCY_COOKING_EVENTS_PER_DAY = "occupancy_cooking_events_per_day"
 CONF_OCCUPANCY_SEED                = "occupancy_seed"               # int
 
 # Defaults — F-05 (disabled = back-compatible)
+DEFAULT_EXTRA_HEAT                    = 0.0
 DEFAULT_OCCUPANCY_ENABLED             = False
 DEFAULT_OCCUPANCY_MAX_OCCUPANTS       = 2
 DEFAULT_OCCUPANCY_COOKING_POWER       = 0.0
