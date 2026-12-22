@@ -6,7 +6,6 @@ Import this module only after `SimClock.install`.
 from __future__ import annotations
 
 import asyncio
-import copy
 import logging
 import math
 import os
@@ -130,20 +129,8 @@ class _Recorder:
         if event.data["entity_id"] == self._actuator and old and new and old.state != new.state:
             self._actuator_changes += 1
 
-    def _model_now(self) -> Any:
-        """Return the room at this moment, which can fall between two of its updates.
-
-        Only a copy is moved forward: watching the room must not change the run.
-        """
-        since_update = time.monotonic() - self._simulator._last_update_time
-        if since_update <= 0:
-            return self._simulator.model
-        model = copy.deepcopy(self._simulator.model)
-        model.step(since_update)
-        return model
-
     def sample(self, elapsed: float) -> None:
-        model = self._model_now()
+        model = self._simulator.model_now()
         climate = self._hass.states.get(self._climate)
         room = self._hass.states.get(self._room_sensor)
         actuator = self._hass.states.get(self._actuator)

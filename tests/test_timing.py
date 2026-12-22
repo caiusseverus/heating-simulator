@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import copy
 from datetime import datetime, timedelta, timezone
 import logging
 import math
@@ -40,6 +41,7 @@ def load_coordinator(clock):
         namespace[name] = THERMAL_MODELS[name]
     namespace.update(
         callback=lambda fn: fn,
+        copy=copy,
         time=clock,
         timedelta=timedelta,
         math=math,
@@ -222,6 +224,34 @@ class CoordinatorTimingTests(unittest.TestCase):
         self.assertAlmostEqual(self.energy(sim), 40000.0, places=7)
         self.assertEqual(sim._sim_time_s, 20.0)
 
+    def check_preview(self, sim, clock, when):
+        """A preview must equal what the simulation itself reaches, and leave it untouched."""
+        def state():
+            return (sim.model.to_state_dict(), sim.model.delivered_joules, sim._sim_time_s,
+                    sim._last_update_time, sim._next_compensation_time)
+
+        clock.now = when
+        before = copy.deepcopy(state())
+        preview = sim.model_now()
+        self.assertEqual(state(), before)
+        self.assertIsNot(preview, sim.model)
+        sim._advance_to()
+        self.assertNotEqual(state(), before)
+        self.assertEqual(preview.to_state_dict(), sim.model.to_state_dict())
+        self.assertEqual(preview.delivered_joules, sim.model.delivered_joules)
+
+    def test_preview_follows_changed_disturbances(self):
+        sim, clock = self.make_simulator(300)
+        sim.model.heat_loss_coeff = 20.0
+        clock.now = 60.0
+        sim._advance_to()
+        # None of these has reached the model yet.
+        sim._weather_profile = SimpleNamespace(wind_factor=2.0, rain_factor=1.5)
+        sim._occupancy_profile = SimpleNamespace(gain_at=lambda seconds: seconds)
+        sim._ext_temp_profile = SimpleNamespace(enabled=True, temperature_at=lambda seconds: -seconds / 10)
+        self.check_preview(sim, clock, 120.0)
+        self.assertEqual((sim.model.wind_factor, sim.model.internal_gain_watts), (2.0, 60.0))
+
     def test_linear_changes_integrate_previous_power(self):
         sim, clock = self.make_simulator()
         clock.now = 2.5
@@ -388,6 +418,16 @@ class RadiatorCompensationTimingTests(unittest.TestCase):
                     )
                     self.assertEqual(water_heat, round(expected, 1))
                     self.assertEqual(sim.model.extra_state["q_in_watts"], water_heat)
+
+    def test_preview_follows_flow_compensation(self):
+        for model_type in ("radiator", "r2c2_radiator"):
+            with self.subTest(model_type=model_type):
+                sim, clock = self.make_simulator("weather", lambda seconds: 10.0 - seconds / 10, model_type)
+                asyncio.run(sim.async_start())
+                sim.set_linear_power(100.0)
+                supply = sim.model.flow_temperature
+                CoordinatorTimingTests.check_preview(self, sim, clock, clock.now + 35.0)
+                self.assertGreater(sim.model.flow_temperature, supply)
 
     def test_load_target_on_boundary_applies_at_following_sample(self):
         sim, clock = self.make_simulator("load")

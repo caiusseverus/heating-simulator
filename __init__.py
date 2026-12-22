@@ -1,6 +1,7 @@
 """Heating Simulator integration for Home Assistant."""
 from __future__ import annotations
 
+import copy
 import logging
 import math
 import time
@@ -722,6 +723,17 @@ class HeatingSimulator:
             self._update_compensated_flow()
             self._next_compensation_time = boundary + self.compensation.interval
         self._integrate_to(now)
+
+    def model_now(self):
+        """Return a copy of the model as it is at this moment, between two updates.
+
+        The simulation itself stays where it is, because an extra step would
+        change how it continues.
+        """
+        preview = copy.copy(self)
+        preview.model = copy.deepcopy(self.model)
+        preview._advance_to()
+        return preview.model
 
     def _integrate_to(self, now: float) -> None:
         dt = now - self._last_update_time

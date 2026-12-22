@@ -321,8 +321,9 @@ class RunManager:
         try:
             await _finish(self._hass.async_add_executor_job(self._close, folder, work_folder, {**run, **outcome}))
             await self._prune()
-        except OSError:
+        except OSError as err:
             _LOGGER.exception("Could not store the simulation result")
+            outcome |= {"status": "failed", "error": f"The result could not be saved: {err.strerror or err}"}
         finally:
             # Last, because a run can be deleted as soon as it is no longer running.
             run |= outcome

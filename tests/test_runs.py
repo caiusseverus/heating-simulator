@@ -351,6 +351,27 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
         await manager.async_delete(run_id)
         self.assertFalse(manager.folder(run_id).exists())
 
+    async def test_a_result_that_cannot_be_saved_is_reported(self):
+        manager = self.runs.RunManager(self.hass)
+        write = manager._write_run
+
+        async def execute(*_args):
+            return {"status": "done", "summary": {}}
+
+        def full_disk(folder, run):
+            if run["status"] != "running":
+                raise OSError(28, "No space left on device")
+            write(folder, run)
+
+        manager._execute, manager._write_run = execute, full_disk
+        run_id = await manager.async_start(REQUEST)
+        with self.assertLogs("custom_components.heating_simulator.runs", "ERROR"):
+            await manager._task
+        self.assertEqual(manager.runs[0]["status"], "failed")
+        self.assertIn("No space left on device", manager.runs[0]["error"])
+        await manager.async_delete(run_id)
+        self.assertEqual(manager.runs, [])
+
     async def test_only_one_comparison_starts(self):
         manager = self.runs.RunManager(self.hass)
         started = await asyncio.gather(*(manager.async_start(REQUEST) for _ in range(3)), return_exceptions=True)

@@ -349,3 +349,12 @@ Scope: review only; no runtime code changed.
 
 - 109 tests pass. The new sampling and deletion tests fail on the previous commit.
 - Recording every 60 or 300 seconds for a day still differs by up to 0.01 °C, and by 5 of about 335 valve changes with SmartPI. The samples are timers too, so they shift the simulated timer delays of up to 2 ms.
+
+# Fix the findings of the third review (2026-12-22)
+
+- [x] Samples between two updates follow weather, occupancy, outdoor and flow compensation changes: the coordinator runs its normal update on a copy (`model_now`).
+- [x] A result that cannot be saved is reported as failed, with the reason, instead of done.
+
+## Review
+
+- 112 tests pass. The reviewer's wind example gives 17.53, 14.86 and 13.74 °C, as expected.
