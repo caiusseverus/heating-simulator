@@ -51,7 +51,7 @@ Where `run_id` is optional, leaving it out means the newest run.
 
 `changes` applies a setting wherever the thermostat keeps it. To change it in one integration only, nest it: `{"vtherm_smartpi": {"smart_pi_deadband": 0.1}}`.
 
-For a copied thermostat, `get_options` shows the role chosen for each entity: `room`, `outdoor`, `switch`, `valve`, `trv`, `trv_opening`, `trv_closing` or `remove`. Correct one with `"roles": {"sensor.example": "outdoor"}`.
+For a copied thermostat, `get_options` shows the role chosen for each entity: `room`, `outdoor`, `water` (flow temperature), `switch`, `valve`, `trv`, `trv_opening`, `trv_closing` or `remove`. Correct one with `"roles": {"sensor.example": "outdoor"}`.
 
 ## Comparing code versions
 

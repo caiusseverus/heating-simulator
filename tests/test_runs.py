@@ -117,6 +117,7 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
             "name": "Dining", "thermostat_type": "thermostat_over_climate", "proportional_function": "smartpi",
             "auto_regulation_mode": "auto_regulation_valve", "temperature_sensor_entity_id": "sensor.lounge",
             "last_seen_temperature_sensor_entity_id": "sensor.lounge_seen",
+            "presence_sensor_entity_id": "input_boolean.occupied",
             "underlying_entity_ids": ["climate.trv_a", "climate.trv_b"],
             "opening_degree_entity_ids": ["number.a_open", "number.b_open"],
             "closing_degree_entity_ids": ["number.a_close", "number.b_close"],
@@ -141,10 +142,45 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data["closing_degree_entity_ids"], ["{room:trv_closing}"])
             self.assertEqual((data["sync_entity_ids"], data["sync_device_internal_temp"]), ([], False))
             self.assertNotIn("last_seen_temperature_sensor_entity_id", data)
+            self.assertNotIn("presence_sensor_entity_id", data)
 
             self.add_over_climate(auto_regulation_mode="auto_regulation_medium")
             with self.assertRaisesRegex(thermostats.CopyError, "does not set its valve directly"):
                 await thermostats.prepare(self.hass, {"source": "existing", "id": "dining"}, False)
+
+    async def test_plugin_sensors_are_not_taken_for_the_room(self):
+        thermostats = importlib.import_module("custom_components.heating_simulator.thermostats")
+        thermostat = self.add_over_climate()
+        plugin = copy.copy(thermostat)
+        values = {
+            "entry_id": "plugin", "domain": "vtherm_smartpi", "data": {},
+            "options": {"smart_pi_water_sensor": "sensor.boiler", "smart_pi_water_curve": True,
+                        "smart_pi_other_sensor": "sensor.loft", "target_vtherm_unique_id": "dining"},
+        }
+        for key, value in values.items():
+            object.__setattr__(plugin, key, value)
+        other = copy.copy(plugin)
+        object.__setattr__(other, "entry_id", "other")
+        object.__setattr__(other, "options", {"target_vtherm_unique_id": "kitchen"})
+        self.hass.config_entries._entries["plugin"] = plugin
+        self.hass.config_entries._entries["other"] = other
+        for sensor in ("sensor.boiler", "sensor.loft"):
+            self.hass.states.async_set(sensor, "45", {"unit_of_measurement": "°C"})
+        from homeassistant.helpers import entity_registry as er
+        er.async_get(self.hass).async_get_or_create("climate", "versatile_thermostat", "dining", config_entry=thermostat)
+
+        listed = next(item for item in thermostats.existing(self.hass) if item["id"] == "dining")
+        roles = {item["entity_id"]: item["role"] for item in listed["entities"]}
+        self.assertEqual((roles["sensor.boiler"], roles["sensor.loft"]), ("water", "remove"))
+        with unittest.mock.patch.object(thermostats, "_custom_folders", return_value={}):
+            for electric, expected in (
+                (False, {"smart_pi_water_sensor": "{room:flow_temperature}", "smart_pi_water_curve": True}),
+                (True, {"smart_pi_water_curve": False}),
+            ):
+                copied = await thermostats.prepare(self.hass, {"source": "existing", "id": "dining"}, electric)
+                plugins = [item for item in copied.thermostat["entries"] if item["domain"] == "vtherm_smartpi"]
+                self.assertEqual([item["id"] for item in plugins], ["plugin"])
+                self.assertEqual(plugins[0]["options"], {**expected, "target_vtherm_unique_id": "dining"})
 
     async def test_impossible_requests_are_explained(self):
         for change, message in (

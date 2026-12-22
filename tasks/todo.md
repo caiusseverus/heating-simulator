@@ -309,7 +309,9 @@ Scope: review only; no runtime code changed.
 - [ ] Repeat the copy of a thermostat there after the fixes below.
 - [x] Copy `over_climate` thermostats with valve regulation, onto a simulated TRV (`trv.py`, `climate.py`).
   - Checked with the owner's Living Room and Dining Room settings (two TRVs), with Versatile Thermostat 13 and SmartPI: the valve holds the degree that was sent.
-- [ ] Try that copy on the owner's server.
+- [x] Try that copy on the owner's server. The TRV worked, and "Main Bedroom Testing" can now be copied by name.
+  - Fault found: SmartPI's boiler water sensor was given the room temperature, so SmartPI held the valve open and did not learn. It now gets the simulated flow temperature, and `get_options` lists the entities of plugin settings too.
+- [ ] Repeat the Living Room comparison on the owner's server with that fix.
 
 ## Review
 

@@ -22,10 +22,12 @@ SMARTPI = "vtherm_smartpi"
 
 # What a thermostat's entity can stand for in the simulated room.
 ROOM_TEMP, OUTDOOR_TEMP, SWITCH, VALVE, REMOVE = "room", "outdoor", "switch", "valve", "remove"
+WATER_TEMP = "water"
 TRV, TRV_OPENING, TRV_CLOSING = "trv", "trv_opening", "trv_closing"
 PLACEHOLDERS = {
     ROOM_TEMP: "{room:temperature}",
     OUTDOOR_TEMP: "{room:external_temp}",
+    WATER_TEMP: "{room:flow_temperature}",
     SWITCH: "{room:heater_switch}",
     VALVE: "{room:power_input}",
     TRV: "{room:trv}",
@@ -38,6 +40,8 @@ _VTHERM_ROLES = {
     "opening_degree_entity_ids": TRV_OPENING, "closing_degree_entity_ids": TRV_CLOSING,
     # They correct the thermometer of a real TRV. The simulated one needs no correction.
     "sync_entity_ids": REMOVE, "offset_calibration_entity_ids": REMOVE,
+    # Often helpers that look like a switch.
+    "presence_sensor_entity_id": REMOVE, "motion_sensor_entity_id": REMOVE, "window_sensor_entity_id": REMOVE,
 }
 _SWITCHES = {"switch", "input_boolean", "light", "fan"}
 _VALVES = {"number", "input_number", "valve"}
@@ -101,6 +105,8 @@ def _suggest(hass: HomeAssistant, entity_id: str, setting: str) -> str:
     if domain in {"sensor", "number", "input_number"}:
         if any(word in setting for word in ("external", "outdoor", "outside")):
             return OUTDOOR_TEMP
+        if any(word in setting for word in ("water", "flow")):
+            return WATER_TEMP
         state = hass.states.get(entity_id)
         unit = state.attributes.get("unit_of_measurement") if state else None
         if "last_seen" in setting:
@@ -132,13 +138,32 @@ def _companions(hass: HomeAssistant, entry: config_entries.ConfigEntry) -> list[
         other for other in hass.config_entries.async_entries(VTHERM)
         if other.data.get("thermostat_type") == "thermostat_central_config" and other is not entry
     ]
+
+    def is_for_this(plugin: config_entries.ConfigEntry) -> bool:
+        # A plugin entry made for one thermostat does not apply to the others.
+        return _merged(plugin).get("target_vtherm_unique_id") in (None, "", entry.unique_id, entry.entry_id)
+
     plugins = [
         # Named after its algorithm. Others, such as a dashboard, have no part in the control.
         other for other in hass.config_entries.async_entries(f"vtherm_{_merged(entry).get('proportional_function')}")
-        # A plugin entry made for one thermostat does not apply to the others.
-        if other.data.get("target_vtherm_unique_id", entry.unique_id) in (None, "", entry.unique_id, entry.entry_id)
+        if is_for_this(other)
     ]
     return central + plugins
+
+
+def _entities(hass: HomeAssistant, entry: config_entries.ConfigEntry) -> dict[str, tuple[str, str]]:
+    """Return each entity a copy would refer to, with the name of its setting and its suggested role."""
+    own = _references(_merged(entry))
+    found = {}
+    for item in (*_companions(hass, entry), entry):
+        # Subentries can name entities as well.
+        for settings in (*(dict(sub.data) for sub in item.subentries.values()), _merged(item)):
+            for entity, setting in _references(settings).items():
+                role = _suggest(hass, entity, setting)
+                if role == ROOM_TEMP and entity not in own:
+                    role = REMOVE  # The thermostat itself names its room sensor. This is some other temperature.
+                found[entity] = (setting, role)
+    return found
 
 
 def existing(hass: HomeAssistant) -> list[dict[str, Any]]:
@@ -157,7 +182,8 @@ def existing(hass: HomeAssistant) -> list[dict[str, Any]]:
         # thermostat algorithm, and running it could contact that device.
         if not climates or not references:
             continue
-        roles = {entity: _suggest(hass, entity, setting) for entity, setting in references.items()}
+        entities = _entities(hass, entry)
+        roles = {entity: entities[entity][1] for entity in references}
         problem = None
         if any(entity.startswith("climate.") for entity in references) and not _regulates_valve(entry):
             problem = (
@@ -172,8 +198,8 @@ def existing(hass: HomeAssistant) -> list[dict[str, Any]]:
             "integration": entry.domain,
             "problem": problem,
             "entities": [
-                {"entity_id": entity, "setting": setting, "role": roles[entity]}
-                for entity, setting in references.items()
+                {"entity_id": entity, "setting": setting, "role": role}
+                for entity, (setting, role) in entities.items()
             ],
             "settings": {
                 key: value for key, value in _merged(entry).items() if isinstance(value, (bool, int, float, str))
@@ -325,16 +351,10 @@ async def prepare(hass: HomeAssistant, wanted: dict[str, Any], electric: bool) -
         if any(entity.startswith("climate.") for entity in _references(_merged(entry))) and not _regulates_valve(entry):
             raise CopyError(f"{entry.title} controls another thermostat, but does not set its valve directly")
         companions = _companions(hass, entry)
-        roles = {
-            entity: _suggest(hass, entity, setting)
-            for item in (*companions, entry) for entity, setting in _references(_merged(item)).items()
-        }
+        roles = {entity: role for entity, (_, role) in _entities(hass, entry).items()}
         roles |= {e: r for e, r in (wanted.get("roles") or {}).items() if e in roles}
-        # Subentries can name entities as well.
-        for item in (*companions, entry):
-            for sub in item.subentries.values():
-                for entity, setting in _references(dict(sub.data)).items():
-                    roles.setdefault(entity, _suggest(hass, entity, setting))
+        if electric:
+            roles = {e: REMOVE if r == WATER_TEMP else r for e, r in roles.items()}
         controls = [roles[entity] for entity in _references(_merged(entry)) if roles[entity] in (SWITCH, VALVE, TRV_OPENING)]
         if not controls:
             raise CopyError(f"{entry.title} has no switch or valve to control")
@@ -344,6 +364,11 @@ async def prepare(hass: HomeAssistant, wanted: dict[str, Any], electric: bool) -
         # A TRV moves the same valve.
         role = VALVE if needs_trv else controls[0]
         entries = [_copy_entry(item, roles) for item in (*companions, entry)]
+        if electric:
+            for item in entries:
+                for part in (item["data"], item["options"]):
+                    if "smart_pi_water_curve" in part:
+                        part["smart_pi_water_curve"] = False  # no water in the room
     unknown = _change(entries, changes)
     # Plugins last. A new Versatile Thermostat then starts its algorithm once it is
     # registered, which SmartPI needs before it can add its diagnostics sensor.

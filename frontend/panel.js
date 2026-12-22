@@ -9,6 +9,7 @@ const SERIES = {
 const ROLES = {
   room: "Simulated room temperature",
   outdoor: "Simulated outdoor temperature",
+  water: "Simulated flow temperature",
   switch: "Simulated heater, on or off",
   valve: "Simulated valve or heater level",
   trv: "Simulated TRV",
