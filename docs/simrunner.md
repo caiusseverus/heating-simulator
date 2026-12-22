@@ -1,0 +1,110 @@
+# Simulation runner
+
+`simrunner` runs a real thermostat integration against a simulated room, much faster than real time. It starts a temporary Home Assistant in its own process. It never connects to your live one.
+
+## Setup
+
+Use a separate Python environment, with the Home Assistant version your thermostat needs. Versatile Thermostat 13 needs 2026.11 or later.
+
+```bash
+uv venv --python 3.14 ~/simrunner-env
+uv pip install --python ~/simrunner-env/bin/python -r simrunner/requirements.txt
+```
+
+The runner does not install a thermostat's own requirements. For Versatile Thermostat, add `vtherm_api numpy scipy`.
+
+## Running
+
+Run from the root of this repository:
+
+```bash
+~/simrunner-env/bin/python -m simrunner simrunner/scenarios/generic_thermostat.yaml --csv run.csv
+```
+
+| Option | Effect |
+|---|---|
+| `--csv FILE` | Write every sample. A comparison writes all its runs to this one file. |
+| `--repeats N` | Runs of each variant in a comparison, 3 by default |
+| `--jobs N` | Runs at once, by default half the processor's threads. Each needs about 250 MB of memory. |
+| `--json` | Print a comparison as JSON, with every run, instead of a table |
+| `--variant NAME`, `--repeat N` | Run one part of a comparison alone, with the same result |
+| `--attributes` | Include the thermostat's final attributes in the summary |
+| `--real-time` | Run at normal speed, to check the fast clock |
+
+The SmartPI scenario also needs `VTHERM_DIR` and `SMARTPI_DIR` set to the two integration folders.
+
+## Comparing side by side
+
+Add `variants` to a scenario. Each one lists only what it changes:
+
+```yaml
+base: generic_thermostat.yaml
+variants:
+  Tolerance 0.3: {}
+  Tolerance 0.1:
+    thermostat: {entries: {generic: {options: {cold_tolerance: 0.1, hot_tolerance: 0.1}}}}
+```
+
+Settings merge key by key. To change items in a list, name them by `id`, as with `generic` above. A list replaces the whole list, so a variant can use a different thermostat integration by giving its own `thermostat.entries`. A variant can also change the `room`.
+
+A scenario with variants runs as a comparison and prints a table:
+
+```
+Variant        Runs  Mean error °C           In band %            ...
+Tolerance 0.3  3     0.310 (0.302 to 0.319)  87.8 (87.4 to 88.1)  ...
+Tolerance 0.1  3     0.239 (0.238 to 0.240)  87.5 (87.4 to 87.5)  ...
+```
+
+Each score is the mean, then the lowest and highest of the repeats. Every repeat has different sensor noise and timer lateness, the same for all variants. If two ranges overlap, do not treat the difference as real. Above, only the mean error differs.
+
+Two comparisons are included: `compare_generic_tolerance.yaml` and `compare_smartpi_tpi.yaml`.
+
+## Scenario files
+
+| Key | Meaning |
+|---|---|
+| `duration`, `record_every` | Seconds, or text such as `1d 6h` |
+| `start`, `time_zone`, `seed` | Default `2026-01-05 00:00`, `Europe/London` and `0` |
+| `base` | Another scenario file to start from, relative to this one |
+| `variants` | Changes for each side of a comparison |
+| `score_after` | Leave the time before this out of the scores, for example while a controller learns |
+| `room` | Simulator settings, with the names in [configuration.md](configuration.md) |
+| `thermostat.integrations` | Folder of each custom integration. Built-in ones need no entry. |
+| `thermostat.entries` | Config entries to create, in order: `id`, `domain`, `data`, `options`, `version` |
+| `thermostat.actuator` | Entity whose changes are counted |
+| `thermostat.entity` | Climate entity. Needed only if there is more than one. |
+| `events` | Actions to call, each with `at`, `action` and `data`. The target defaults to the thermostat. |
+
+`{room:KEY}` stands for a simulator entity, such as `{room:temperature}`, `{room:external_temp}`, `{room:heater_switch}` or `{room:power_input}`.
+
+Use a changing outdoor temperature with Versatile Thermostat. A constant one sends no updates, so its safety mode takes over after `safety_delay_min`.
+
+A room can name a [profile](room-profiles.md) instead of listing every setting. Other keys override it:
+
+```yaml
+room:
+  building: filled_cavity_semi
+  heating: boiler_radiator
+```
+
+## Results
+
+Scores use the true room temperature, not the sensor reading.
+
+| Value | Meaning |
+|---|---|
+| `mean_abs_error_c` | Mean distance from the target |
+| `within_band_percent` | Share of samples within 0.5 °C of the target |
+| `overshoot_c` | Highest temperature above a raised target, after first reaching it |
+| `energy_kwh` | Heat delivered to the room |
+| `actuator_changes` | State changes of the valve or switch |
+
+The first two include warm-up and cool-down after each target change.
+
+## How the clock works
+
+When nothing is left to do, the event loop jumps to the next timer. `time.time`, `datetime.now`, `time.monotonic` and Home Assistant's timers all follow it. Simulated time stops while a worker thread is busy. Each clock reading also moves time by a microsecond, because some controllers treat a zero time step as a fault. The same scenario gives identical results each time on the same versions.
+
+Timers fire up to 2 ms late, as real ones do, by amounts that depend on `seed` and the repeat. SmartPI is sensitive to this: it can move the valve by several points for a while. Use a comparison with repeats rather than two single runs to judge a small difference.
+
+Integrations that wait on their own threads, the network or another process will not follow the clock.

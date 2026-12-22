@@ -14,6 +14,8 @@ A custom integration providing physics-based room thermal models for testing and
 - **Live overrides** — adjust solar irradiance, outdoor temperature, and manual flow temperature via number entities
 - **Service calls** — `reset_model` to set known initial conditions, `set_weather` to update wind and rain live
 - **State restoration** — the full simulator state is saved every 30 seconds and on shutdown, then restored on restart
+- **Room profiles** — [seven building types and four kinds of heating](docs/room-profiles.md), calculated from published data
+- **Side-by-side comparisons** — a [sidebar page](docs/page.md) that runs thermostats faster than real time
 - **Two control inputs** — proportional (0–100% number entity) or PWM (on/off switch)
 
 ---
@@ -31,11 +33,10 @@ A custom integration providing physics-based room thermal models for testing and
 
 ## Installation
 
-1. Copy `custom_components/heating_simulator/` into your HA `config/custom_components/`.
+1. Copy the whole `heating_simulator` folder, including its subfolders, into your HA `config/custom_components/`.
 2. Restart Home Assistant.
 3. **Settings → Devices & Services → Add Integration → Heating Simulator**
-4. Step 1: choose name, model type, temperatures, and update interval.
-5. Step 2: model-specific parameters, sensor imperfection, and disturbance options.
+4. Choose a building and heating type, or enter your own settings: first the name, model and temperatures, then the model's parameters, sensor imperfection and disturbances.
 
 To reconfigure without removing the entry: **Settings → Devices & Services → Heating Simulator → Configure**.
 
@@ -62,6 +63,9 @@ For model-specific parameters, calibration, sensor imperfection, and disturbance
 | [docs/models.md](docs/models.md) | Mathematical models, equations, sizing guidance, behavioural calibration |
 | [docs/configuration.md](docs/configuration.md) | All configuration parameters with descriptions and recommended values |
 | [docs/entities.md](docs/entities.md) | Full entity reference (sensors, numbers, switches) |
+| [docs/room-profiles.md](docs/room-profiles.md) | Building and heating types, how they were checked, and their limits |
+| [docs/page.md](docs/page.md) | Comparing thermostats from the sidebar |
+| [docs/simrunner.md](docs/simrunner.md) | The same comparisons from the command line |
 | [docs/usage-examples.md](docs/usage-examples.md) | Automation examples, dashboard YAML, testing workflows |
 
 ### Switch timing and sensor publication

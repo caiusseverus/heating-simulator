@@ -3,6 +3,25 @@
     "step": {
       "user": {
         "title": "Heating Simulator Setup",
+        "description": "How do you want to describe the room?",
+        "menu_options": {
+          "profile": "Choose a building and heating type",
+          "custom": "Enter my own settings"
+        }
+      },
+      "profile": {
+        "title": "Room profile",
+        "description": "The settings are calculated from published building and heating data. You can adjust them afterwards under Configure.",
+        "data": {
+          "name": "Name",
+          "building": "Building",
+          "heating": "Heating",
+          "initial_temperature": "Initial room temperature (°C)",
+          "ext_temp_profile_enabled": "Outdoor temperature varies over the day"
+        }
+      },
+      "custom": {
+        "title": "Heating Simulator Setup",
         "description": "Configure the simulator name, model type, and basic operating parameters.",
         "data": {
           "name": "Name",
@@ -108,7 +127,8 @@
     },
     "error": {
       "cooling_tau_out_of_range": "With the other room settings, the cooling time constant must be between {min_tau} and {max_tau} minutes. Adjust it, or change the thermal masses or infiltration resistance.",
-      "invalid_valve_curve": "Enter comma-separated position:flow pairs from 0:0 to 100:100. Use percentages from 0 to 100, with strictly increasing positions and flow that stays the same or increases."
+      "invalid_valve_curve": "Enter comma-separated position:flow pairs from 0:0 to 100:100. Use percentages from 0 to 100, with strictly increasing positions and flow that stays the same or increases.",
+      "unsuitable_profile": "That heating cannot keep this building warm. Choose another combination."
     }
   },
   "options": {

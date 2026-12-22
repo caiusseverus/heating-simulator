@@ -1,0 +1,18 @@
+# SmartPI against Versatile Thermostat's own TPI, both with their default settings.
+base: versatile_thermostat_smartpi.yaml
+duration: 3d
+score_after: 1d  # SmartPI learns the room during the first day
+events:
+  - {at: 0, action: climate.set_hvac_mode, data: {hvac_mode: heat}}
+  - {at: 0, action: climate.set_temperature, data: {temperature: 18}}
+  - {at: 6h, action: climate.set_temperature, data: {temperature: 21}}
+  - {at: 22h, action: climate.set_temperature, data: {temperature: 18}}
+  - {at: 1d 6h, action: climate.set_temperature, data: {temperature: 21}}
+  - {at: 1d 22h, action: climate.set_temperature, data: {temperature: 18}}
+  - {at: 2d 6h, action: climate.set_temperature, data: {temperature: 21}}
+  - {at: 2d 22h, action: climate.set_temperature, data: {temperature: 18}}
+variants:
+  SmartPI: {}
+  TPI:
+    thermostat:
+      entries: {vtherm: {data: {proportional_function: tpi, tpi_coef_int: 0.6, tpi_coef_ext: 0.01}}}

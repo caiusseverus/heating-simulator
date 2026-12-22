@@ -184,6 +184,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 preset=call.data.get("preset"),
             )
 
+    if "frontend" in hass.config.components:
+        from .runs import async_setup_page  # noqa: PLC0415 - a simulated Home Assistant has no page
+
+        await async_setup_page(hass)
+
     if not hass.services.has_service(DOMAIN, ACTION_RESET):
         hass.services.async_register(
             DOMAIN,
@@ -270,6 +275,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_remove(DOMAIN, ACTION_RESET)
         hass.services.async_remove(DOMAIN, ACTION_SET_WEATHER)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the page with the last simulated room."""
+    if "frontend" in hass.config.components and not hass.config_entries.async_entries(DOMAIN):
+        from .runs import async_remove_page  # noqa: PLC0415
+
+        await async_remove_page(hass)
 
 
 async def _async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:

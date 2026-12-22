@@ -247,3 +247,43 @@ Scope: review only; no runtime code changed.
 - Steady output is within about 3% of the exact closed-form solution (previously 8–24% low), and 1.6% below the 75/65/20 rating.
 - Verified: 65 local tests and 22 throwaway checks in Home Assistant 2026.10.4. Not tried on a live installation.
 - Results from radiator rooms, and from R2C2 rooms using wind or rain, are not directly comparable with earlier runs.
+
+# Faster-than-real-time runner, proof of concept
+
+- [x] Drive any Home Assistant integration from one simulated clock.
+- [x] Run Versatile Thermostat 13.0.0 with the SmartPI plugin, and the generic thermostat.
+- [x] Check that repeated runs are identical.
+- [x] Compare two minutes with real time.
+- [x] Compare 75 minutes with real time.
+- [x] Compare variants side by side, with repeats and the range of each score.
+- [ ] A Home Assistant page.
+
+## Runner review
+
+- The event loop jumps to the next timer, and wall and monotonic time follow it. No integration is patched.
+- Worker jobs run one at a time. Their finishing order otherwise changed the entity order, and the results.
+- Clock readings advance by a microsecond. With equal readings SmartPI saw a zero time step and marked its thermal twin unusable, which disabled FF3.
+- 75 minutes against real time (one SmartPI valve run, 76 samples): room within 0.022 °C. The valve matched until 50 minutes, where the two runs closed it on opposite sides of a sample, then differed by at most 2 points.
+- Adding up to 2 ms of random timer delay to the fast run gave the same kind of difference in 8 of 8 runs (room within 0.026 °C, valve up to 8 points apart). SmartPI is sensitive to millisecond timing, so comparisons need several jittered repeats and a reported spread.
+- VTsim is not changed. It still needs `wind_factor` and `rain_factor` set in `tests/sim/engine.py` in place of `weather_k_multiplier`.
+- Comparisons run each variant in its own process. Repeats vary sensor noise and timer lateness, and share them between variants.
+- Timers now always fire up to 2 ms late, in single runs too. Exactly punctual timers behaved less like the real-time run.
+- The temporary folder is kept in memory. SmartPI's frequent saves waited for the disk, and took a three-day comparison from 98 s to 171 s. The samples are identical.
+
+# Room profiles and Home Assistant page
+
+- [x] `profiles.py`: building and heating types, derived from published tables rather than typed-in guesses. Pure Python, usable from the runner and the page.
+- [x] Validate each combination: steady loss, output at design temperature, three-hour cool-down against measured homes, floor temperature, radiator rating.
+- [x] Let scenarios name a profile.
+- [x] Runs from Home Assistant: a manager starts the runner as separate low-priority processes. The live event loop only waits.
+- [x] Sidebar page, admin only: choose room, thermostats, schedule and repeats; see progress, chart and score table; cancel; keep past results.
+- [x] Copy a thermostat's settings from an existing entry, swapping its entities for simulated ones. Never write to the live entry.
+- [x] Test in a temporary Home Assistant, including the page in a browser.
+
+## Review
+
+- 85 tests pass across the full suite with Home Assistant 2026.12.3.
+- Tested in a temporary Home Assistant through a browser: both setup routes, copying a generic and a SmartPI thermostat, a mistyped setting, stop, delete, shutdown during a run, and phone and dark views. Originals were unchanged.
+- Faults found and fixed that way: settings with special text types could not be saved, and stopped runs left folders in memory.
+- Not tested on Home Assistant OS or a small computer.
+- Profile limits are listed in docs/room-profiles.md.

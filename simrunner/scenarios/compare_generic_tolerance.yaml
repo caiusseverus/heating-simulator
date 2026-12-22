@@ -1,0 +1,8 @@
+# The same room and thermostat with a wide and a narrow switching tolerance.
+base: generic_thermostat.yaml
+room:
+  sensor_noise_std_dev: 0.05
+variants:
+  Tolerance 0.3: {}
+  Tolerance 0.1:
+    thermostat: {entries: {generic: {options: {cold_tolerance: 0.1, hot_tolerance: 0.1}}}}

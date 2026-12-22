@@ -23,6 +23,7 @@ from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 
 from .compensation import CompensationConfigError, FlowCompensation
+from . import profiles
 from .const import (
     DOMAIN,
     CONF_MODEL_TYPE,
@@ -250,7 +251,7 @@ STEP_RADIATOR_SCHEMA = vol.Schema({
     ),
     vol.Optional(CONF_FLOW_TEMP_ENTITY, default=""): str,
     vol.Required(CONF_C_RAD, default=DEFAULT_C_RAD): vol.All(
-        vol.Coerce(float), vol.Range(min=500, max=100_000)
+        vol.Coerce(float), vol.Range(min=500, max=5_000_000)
     ),
     vol.Required(CONF_K_RAD, default=DEFAULT_K_RAD): vol.All(
         vol.Coerce(float), vol.Range(min=0.1, max=500)
@@ -286,7 +287,7 @@ STEP_R2C2_RADIATOR_SCHEMA = vol.Schema({
     ),
     vol.Optional(CONF_FLOW_TEMP_ENTITY, default=""): str,
     vol.Required(CONF_C_RAD, default=DEFAULT_C_RAD): vol.All(
-        vol.Coerce(float), vol.Range(min=500, max=100_000)
+        vol.Coerce(float), vol.Range(min=500, max=5_000_000)
     ),
     vol.Required(CONF_K_RAD, default=DEFAULT_K_RAD): vol.All(
         vol.Coerce(float), vol.Range(min=0.1, max=500)
@@ -425,7 +426,7 @@ def _radiator_model_schema(cfg: dict) -> vol.Schema:
         # provided in async_step_thermal_model.
         vol.Optional(CONF_FLOW_TEMP_ENTITY): str,
         vol.Required(CONF_C_RAD, default=float(_g(cfg, CONF_C_RAD, DEFAULT_C_RAD))): vol.All(
-            vol.Coerce(float), vol.Range(min=500, max=100_000)
+            vol.Coerce(float), vol.Range(min=500, max=5_000_000)
         ),
         vol.Required(CONF_K_RAD, default=float(_g(cfg, CONF_K_RAD, DEFAULT_K_RAD))): vol.All(
             vol.Coerce(float), vol.Range(min=0.1, max=500)
@@ -465,7 +466,7 @@ def _r2c2_radiator_model_schema(cfg: dict) -> vol.Schema:
         # provided in async_step_thermal_model.
         vol.Optional(CONF_FLOW_TEMP_ENTITY): str,
         vol.Required(CONF_C_RAD, default=float(_g(cfg, CONF_C_RAD, DEFAULT_C_RAD))): vol.All(
-            vol.Coerce(float), vol.Range(min=500, max=100_000)
+            vol.Coerce(float), vol.Range(min=500, max=5_000_000)
         ),
         vol.Required(CONF_K_RAD, default=float(_g(cfg, CONF_K_RAD, DEFAULT_K_RAD))): vol.All(
             vol.Coerce(float), vol.Range(min=0.1, max=500)
@@ -702,6 +703,36 @@ class HeatingSimulatorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._setup_data: dict[str, Any] = {}
 
     async def async_step_user(self, user_input=None) -> FlowResult:
+        """Choose between a ready-made room and entering every setting."""
+        return self.async_show_menu(step_id="user", menu_options=["profile", "custom"])
+
+    async def async_step_profile(self, user_input=None) -> FlowResult:
+        """Create a room from a building and heating type."""
+        errors = {}
+        if user_input is not None:
+            settings = dict(user_input)
+            try:
+                room = profiles.room_config(settings.pop("building"), settings.pop("heating"))
+            except profiles.ProfileError:
+                errors["base"] = "unsuitable_profile"
+            else:
+                return self.async_create_entry(title=settings["name"], data={**room, **settings})
+        schema = vol.Schema({
+            vol.Required("name", default="Simulated Room"): str,
+            vol.Required("building", default="filled_cavity_semi"): vol.In(
+                {key: item.name for key, item in profiles.BUILDINGS.items()}
+            ),
+            vol.Required("heating", default="boiler_radiator"): vol.In(
+                {key: item.name for key, item in profiles.HEATING.items()}
+            ),
+            vol.Required(CONF_INITIAL_TEMP, default=DEFAULT_INITIAL_TEMP): vol.Coerce(float),
+            vol.Required(CONF_EXT_TEMP_PROFILE_ENABLED, default=True): bool,
+        })
+        return self.async_show_form(
+            step_id="profile", data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors
+        )
+
+    async def async_step_custom(self, user_input=None) -> FlowResult:
         """Step 1: name, model type, temperatures, update interval."""
         if user_input is not None:
             self._setup_data = user_input
@@ -713,7 +744,7 @@ class HeatingSimulatorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             elif model_type == MODEL_R2C2_RADIATOR:
                 return await self.async_step_model_r2c2_radiator()
             return await self.async_step_model_simple()
-        return self.async_show_form(step_id="user", data_schema=STEP_USER_SCHEMA)
+        return self.async_show_form(step_id="custom", data_schema=STEP_USER_SCHEMA)
 
     async def async_step_model_simple(self, user_input=None) -> FlowResult:
         """Step 2a: Simple model parameters."""
