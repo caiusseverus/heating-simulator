@@ -11,12 +11,14 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
 )
+from homeassistant.helpers.service import async_extract_config_entry_ids
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -24,7 +26,6 @@ from .const import (
     DOMAIN,
     # shared
     CONF_MODEL_TYPE,
-    CONF_CONTROL_MODE,
     CONF_INITIAL_TEMP,
     CONF_EXTERNAL_TEMP,
     CONF_EXTERNAL_TEMP_FIXED,
@@ -63,7 +64,6 @@ from .const import (
     MODEL_R2C2,
     MODEL_RADIATOR,
     MODEL_R2C2_RADIATOR,
-    CONTROL_MODE_LINEAR,
     # defaults — simple
     DEFAULT_HEATER_POWER,
     DEFAULT_HEAT_LOSS_COEFF,
@@ -133,7 +133,7 @@ _SAVE_DELAY_SECONDS = 30
 
 _SET_WEATHER_SERVICE_SCHEMA = vol.Schema(
     {
-        vol.Optional("device_id"): vol.Any(str, [str]),
+        **cv.TARGET_SERVICE_FIELDS,
         vol.Optional("wind_speed_m_s"): vol.All(vol.Coerce(float), vol.Range(min=0, max=50)),
         vol.Optional("rain_intensity_fraction"): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
     }
@@ -141,7 +141,7 @@ _SET_WEATHER_SERVICE_SCHEMA = vol.Schema(
 
 _RESET_SERVICE_SCHEMA = vol.Schema(
     {
-        vol.Optional("device_id"): vol.Any(str, [str]),
+        **cv.TARGET_SERVICE_FIELDS,
         vol.Optional("preset"): vol.In(
             [PRESET_COLD_START, PRESET_OVERNIGHT, PRESET_ROOM_TEMPERATURE]
         ),
@@ -150,6 +150,18 @@ _RESET_SERVICE_SCHEMA = vol.Schema(
         vol.Optional("t_rad"):    vol.Coerce(float),
     }
 )
+
+
+async def _async_target_simulators(call: ServiceCall) -> list[HeatingSimulator]:
+    """Return the targeted simulators, or every simulator without a target."""
+    simulators: dict[str, HeatingSimulator] = call.hass.data[DOMAIN]
+    if not any(str(field) in call.data for field in cv.TARGET_SERVICE_FIELDS):
+        return list(simulators.values())
+    entry_ids = await async_extract_config_entry_ids(call)
+    targeted = [sim for entry_id, sim in simulators.items() if entry_id in entry_ids]
+    if not targeted:
+        raise ServiceValidationError("The target does not include a loaded Heating Simulator")
+    return targeted
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -163,32 +175,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await simulator.async_start()
     entry.async_on_unload(entry.add_update_listener(_async_update_options))
 
-    async def _handle_reset(call) -> None:
-        """Handle the reset_model service call."""
-        target_entry_ids: set[str] | None = None
-
-        target_devices = call.data.get("device_id")
-        if target_devices:
-            if isinstance(target_devices, str):
-                target_devices = [target_devices]
-            dev_reg = dr.async_get(hass)
-            target_entry_ids = set()
-            for device_id in target_devices:
-                device = dev_reg.async_get(device_id)
-                if device is None:
-                    continue
-                for entry_id in device.config_entries:
-                    if entry_id in hass.data[DOMAIN]:
-                        target_entry_ids.add(entry_id)
-
-        for entry_id, sim in hass.data[DOMAIN].items():
-            if target_entry_ids is None or entry_id in target_entry_ids:
-                sim.reset_model(
-                    t_room=call.data.get("t_room"),
-                    t_fabric=call.data.get("t_fabric"),
-                    t_rad=call.data.get("t_rad"),
-                    preset=call.data.get("preset"),
-                )
+    async def _handle_reset(call: ServiceCall) -> None:
+        for sim in await _async_target_simulators(call):
+            sim.reset_model(
+                t_room=call.data.get("t_room"),
+                t_fabric=call.data.get("t_fabric"),
+                t_rad=call.data.get("t_rad"),
+                preset=call.data.get("preset"),
+            )
 
     if not hass.services.has_service(DOMAIN, ACTION_RESET):
         hass.services.async_register(
@@ -198,29 +192,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             schema=_RESET_SERVICE_SCHEMA,
         )
 
-    async def _handle_set_weather(call) -> None:
-        """Handle the set_weather service call."""
-        target_devices = call.data.get("device_id")
-        target_entry_ids: set[str] | None = None
-        if target_devices:
-            if isinstance(target_devices, str):
-                target_devices = [target_devices]
-            dev_reg = dr.async_get(hass)
-            target_entry_ids = set()
-            for device_id in target_devices:
-                device = dev_reg.async_get(device_id)
-                if device is None:
-                    continue
-                for entry_id in device.config_entries:
-                    if entry_id in hass.data[DOMAIN]:
-                        target_entry_ids.add(entry_id)
-
-        for entry_id, sim in hass.data[DOMAIN].items():
-            if target_entry_ids is None or entry_id in target_entry_ids:
-                sim.set_weather(
-                    wind_speed_m_s=call.data.get("wind_speed_m_s"),
-                    rain_intensity_fraction=call.data.get("rain_intensity_fraction"),
-                )
+    async def _handle_set_weather(call: ServiceCall) -> None:
+        for sim in await _async_target_simulators(call):
+            sim.set_weather(
+                wind_speed_m_s=call.data.get("wind_speed_m_s"),
+                rain_intensity_fraction=call.data.get("rain_intensity_fraction"),
+            )
 
     if not hass.services.has_service(DOMAIN, ACTION_SET_WEATHER):
         hass.services.async_register(
@@ -284,6 +261,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         simulator = domain_data.get(entry.entry_id)
     if simulator is not None:
         simulator.async_stop()
+        # Finish writing before a reload can read the snapshot back.
+        await simulator.async_save_persisted_state()
     if domain_data is not None:
         domain_data.pop(entry.entry_id, None)
     # Remove the service only when the last instance is unloaded
@@ -313,6 +292,26 @@ class HeatingSimulator:
     - Publish sensors on each tick; notify controls immediately on input changes.
     """
 
+    # Settings that supply each restorable input. A saved live value is reused
+    # only while these are unchanged, so edits made in Configure take effect.
+    _INPUT_SETTINGS = {
+        "external_temperature": (
+            (CONF_EXTERNAL_TEMP_FIXED, DEFAULT_EXTERNAL_TEMP_FIXED),
+            (CONF_EXTERNAL_TEMP, ""),
+            (CONF_EXT_TEMP_PROFILE_ENABLED, DEFAULT_EXT_TEMP_PROFILE_ENABLED),
+        ),
+        "solar_irradiance": (
+            (CONF_SOLAR_FIXED, DEFAULT_SOLAR_FIXED),
+            (CONF_SOLAR_ENTITY, ""),
+        ),
+        "flow_temperature": (
+            (CONF_FLOW_TEMP, DEFAULT_FLOW_TEMP),
+            (CONF_FLOW_TEMP_ENTITY, ""),
+        ),
+        "wind_speed_m_s": ((CONF_WIND_SPEED, DEFAULT_WIND_SPEED),),
+        "rain_intensity_fraction": ((CONF_RAIN_INTENSITY, DEFAULT_RAIN_INTENSITY),),
+    }
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -324,7 +323,6 @@ class HeatingSimulator:
         self.config = config
 
         self.model_type: str = config.get(CONF_MODEL_TYPE, MODEL_SIMPLE)
-        self.control_mode: str = config.get(CONF_CONTROL_MODE, CONTROL_MODE_LINEAR)
         self.update_interval: int = int(config.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL))
 
         initial_temp = float(config.get(CONF_INITIAL_TEMP, DEFAULT_INITIAL_TEMP))
@@ -359,6 +357,7 @@ class HeatingSimulator:
         _midnight = _now.replace(hour=0, minute=0, second=0, microsecond=0)
         self._sim_time_s: float = (_now - _midnight).total_seconds()
         self._snapshot_restored: bool = False
+        self._save_pending: bool = False
         self._storage = Store[dict[str, Any]](
             hass,
             _STORAGE_VERSION,
@@ -370,6 +369,10 @@ class HeatingSimulator:
         self._ext_temp_profile  = self._build_ext_temp_profile(cfg)
         self._occupancy_profile = self._build_occupancy_profile(cfg)
         self._weather_profile   = self._build_weather_profile(cfg)
+
+    @property
+    def outdoor_profile_enabled(self) -> bool:
+        return self._ext_temp_profile.enabled
 
     @property
     def snapshot_restored(self) -> bool:
@@ -501,6 +504,17 @@ class HeatingSimulator:
             )
             return
 
+        saved_inputs = snapshot.get("inputs")
+        if not isinstance(saved_inputs, dict):
+            saved_inputs = {}
+        changed = {
+            name
+            for name, settings in self._configured_inputs().items()
+            if saved_inputs.get(name) != settings
+        }
+        model_state = {k: v for k, v in model_state.items() if k not in changed}
+        sim_state = {k: v for k, v in sim_state.items() if k not in changed}
+
         try:
             self.model.from_state_dict(model_state)
             if self.compensation is not None:
@@ -513,7 +527,9 @@ class HeatingSimulator:
             if "pwm_on" in sim_state:
                 self._pwm_on = bool(sim_state["pwm_on"])
             if "sim_time_s" in sim_state:
-                self._sim_time_s = max(0.0, float(sim_state["sim_time_s"]))
+                self._sim_time_s = self._resumed_sim_time(
+                    float(sim_state["sim_time_s"]), snapshot.get("saved_at")
+                )
             if "wind_speed_m_s" in sim_state:
                 self._weather_profile.wind_speed_m_s = max(0.0, float(sim_state["wind_speed_m_s"]))
             if "rain_intensity_fraction" in sim_state:
@@ -525,8 +541,26 @@ class HeatingSimulator:
         except (TypeError, ValueError) as exc:
             _LOGGER.warning("Could not restore persisted state for %s: %s", self.entry.entry_id, exc)
 
+    def _configured_inputs(self) -> dict[str, list]:
+        """Return the settings behind each restorable input, in JSON form."""
+        return {
+            name: [self.config.get(key, default) for key, default in settings]
+            for name, settings in self._INPUT_SETTINGS.items()
+        }
+
+    def _resumed_sim_time(self, saved: float, saved_at: Any) -> float:
+        """Keep the simulated day count, but take the time of day from now.
+
+        The clock already holds today's wall-clock seconds since midnight.
+        """
+        saved_time = dt_util.parse_datetime(saved_at) if isinstance(saved_at, str) else None
+        offline = (dt_util.utcnow() - saved_time).total_seconds() if saved_time else 0.0
+        day = round((saved + max(0.0, offline) - self._sim_time_s) / 86400)
+        return self._sim_time_s + max(0, day) * 86400
+
     async def async_save_persisted_state(self) -> None:
         """Persist the current simulator runtime snapshot immediately."""
+        self._save_pending = False
         await self._storage.async_save(self._snapshot())
 
     async def async_start(self) -> None:
@@ -578,8 +612,10 @@ class HeatingSimulator:
         t_rad: float | None = None,
         preset: str | None = None,
     ) -> None:
-        """Reset the simulation to a known state."""
+        """Reset to a preset, given temperatures, or the initial temperature."""
         self._advance_to()
+        if preset is None and t_room is None and t_fabric is None and t_rad is None:
+            t_room = float(self.config.get(CONF_INITIAL_TEMP, DEFAULT_INITIAL_TEMP))
         if preset is not None and preset in RESET_PRESETS:
             p = RESET_PRESETS[preset]
             t_room   = p["t_room"]   if t_room   is None else t_room
@@ -607,7 +643,6 @@ class HeatingSimulator:
         """Stop the simulation loop and unsubscribe from input entities."""
         self._advance_to()
         self._last_update_time = None
-        self.hass.async_create_task(self.async_save_persisted_state())
         if self._unsub_interval:
             self._unsub_interval()
         if self._unsub_compensation:
@@ -681,7 +716,8 @@ class HeatingSimulator:
         self.model.internal_gain_watts = self._occupancy_profile.gain_at(self._sim_time_s)
 
         # F-06, F-14: Wind and rain effects on heat loss
-        self.model.weather_k_multiplier = self._weather_profile.multiplier
+        self.model.wind_factor = self._weather_profile.wind_factor
+        self.model.rain_factor = self._weather_profile.rain_factor
 
         self._sim_time_s += dt
         self.model.step(dt)
@@ -858,13 +894,22 @@ class HeatingSimulator:
             cb()
 
     def _schedule_state_save(self) -> None:
-        self._storage.async_delay_save(self._snapshot, _SAVE_DELAY_SECONDS)
+        """Save within the delay; repeated calls must not postpone the write."""
+        if not self._save_pending:
+            self._save_pending = True
+            self._storage.async_delay_save(self._pending_snapshot, _SAVE_DELAY_SECONDS)
+
+    def _pending_snapshot(self) -> dict[str, Any]:
+        """Build the delayed snapshot at write time and allow the next save."""
+        self._save_pending = False
+        return self._snapshot()
 
     def _snapshot(self) -> dict[str, Any]:
         snapshot = {
             "version": _STORAGE_VERSION,
             "saved_at": dt_util.utcnow().isoformat(),
             "model_type": self.model_type,
+            "inputs": self._configured_inputs(),
             "model": self.model.to_state_dict(),
             "sim": {
                 "pwm_on": self._pwm_on,

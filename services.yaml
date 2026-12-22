@@ -6,7 +6,7 @@ reset_model:
     fields for arbitrary states, or omit everything to reset to the configured
     initial_temperature with all nodes at the same value.
   target:
-    device:
+    entity:
       integration: heating_simulator
   fields:
     preset:
@@ -76,7 +76,7 @@ set_weather:
     sensitivity coefficients (wind_coefficient, rain_moisture_factor) are
     set to a non-zero value in the simulator options.
   target:
-    device:
+    entity:
       integration: heating_simulator
   fields:
     wind_speed_m_s:

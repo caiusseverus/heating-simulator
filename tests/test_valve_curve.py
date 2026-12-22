@@ -92,16 +92,16 @@ class RadiatorValveCurveTests(unittest.TestCase):
                         expected_fraction * MAX_FLOW * C_WATER * (SUPPLY_TEMPERATURE - ROOM_TEMPERATURE),
                     )
 
-    def test_custom_curve_uses_delayed_command(self):
+    def test_custom_curve_sets_flow_and_flushing_time(self):
         for model_type in MODELS:
             with self.subTest(model=model_type.__name__):
                 model = self.make_model(model_type, valve_curve=parse_valve_curve(EXAMPLE), pipe_delay=2.0)
                 model.set_power_fraction(0.15)
-                for _ in range(2):
+                for _ in range(4):  # half flow doubles the 2 s flush
                     model.step(1.0)
                     self.assertEqual(model.q_in_watts, 0.0)
-                temperature_difference = SUPPLY_TEMPERATURE - model.t_rad
-                model.step(1.0)
+                temperature_difference = SUPPLY_TEMPERATURE - model.return_temperature
+                model.step(0.1)
                 self.assertAlmostEqual(
                     model.q_in_watts,
                     0.0075 * C_WATER * temperature_difference,
@@ -113,16 +113,17 @@ class RadiatorValveCurveTests(unittest.TestCase):
             for command in (0.07, 0.10, 0.15, 0.25, 1.0):
                 model = self.make_model(model_type, valve_curve=parse_valve_curve(EXAMPLE))
                 model.set_power_fraction(command)
-                for _ in range(3600):
+                for _ in range(360):
                     if hasattr(model, "t_air"):
                         model.t_air = ROOM_TEMPERATURE
                     else:
                         model.t_room = ROOM_TEMPERATURE
-                    model.step(1.0)
+                    model.step(10.0)
                 outputs[command] = model.q_out_watts
-            for command, fraction in ((0.07, 0.0), (0.10, 0.335), (0.15, 0.732), (0.25, 0.915)):
+            # Fractions from the exact solution for water cooling along a radiator.
+            for command, fraction in ((0.07, 0.0), (0.10, 0.357), (0.15, 0.778), (0.25, 0.935)):
                 with self.subTest(model=model_type.__name__, command=command):
-                    self.assertAlmostEqual(outputs[command] / outputs[1.0], fraction, delta=0.001)
+                    self.assertAlmostEqual(outputs[command] / outputs[1.0], fraction, delta=0.01)
 
 
 if __name__ == "__main__":

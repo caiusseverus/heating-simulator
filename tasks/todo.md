@@ -65,6 +65,26 @@ Plan confirmed against requested minimal scope: retain thermal equations and pub
 - Regression verification uses the actual coordinator class and pure thermal model without requiring Home Assistant. Ideal 2 kW / 11.4-second pulses yield 22,800 J at all tested positions and 5/10/30-second publication intervals. Tests also cover multiple short pulses, duplicate commands, delayed ticks, linear power, inactive clocks, and reset.
 - Python compilation and git diff whitespace checks pass. Independent source review found no blocker.
 - Limits: no live Home Assistant validation; thermal equations, heater lag integration, radiator delay approximations, and sensor lag's nominal interval remain unchanged. These retain their existing numerical limitations.
+# Radiator compensation exploration (2026-11-13)
+
+Scope: explore and recommend a design; no runtime implementation changes.
+
+Plan confirmed against the request: inspect existing flow-temperature inputs and
+timing, compare control laws, then propose configuration, ownership, and validation.
+
+- [x] Review repository guidance, lessons, and current flow-temperature paths.
+- [x] Review weather/load control approaches and radiator/timing constraints.
+- [x] Recommend a minimal design, staged implementation, and meaningful checks.
+- [x] Document conclusions and limits of this exploration.
+
+## Compensation exploration review
+
+- Detailed recommendation: `tasks/radiator_compensation_proposal.md`.
+- Recommend a shared pure-Python controller, two-point weather curve, signed
+  proportional load trim, explicit flow ownership, and fixed controller sampling.
+- Preserve independent valve/PWM control and disabled-mode compatibility.
+- Existing 10 timing regression tests pass. Source and independent design review
+  completed; no integration implementation or live HA validation performed.
 
 # Valve flow curve proposal review
 
@@ -177,3 +197,53 @@ The plan covers both radiator models, persisted model state, and the scheduled s
 - Both models now integrate exactly 45 seconds of flow during the 60-second reproduction with a 15-second delay, whether compensation is disabled or adds 10-second steps. Versus `HEAD`, the previous runs integrated 0 and 40 seconds respectively. The Euler solver still gives slightly different temperatures with different step sizes. A sampled zero-delay run gave identical integration results before and after the change.
 - The published heat input follows the current supply, return, and effective valve at the compensation boundary in both callback orders. Model snapshots preserve fractional pending delays and restore older one-second queues.
 - All 34 unit tests pass, along with Python compilation and `git diff --check`. Verification used a fake-clock coordinator and local sensor fixtures without a live Home Assistant instance.
+
+# Integration bug and model review (2026-12-22)
+
+Scope: review only; no runtime code changed.
+
+- [x] Read all runtime modules, docs and tests; existing 34 tests pass.
+- [x] Reproduce suspected faults against the models and in Home Assistant 2026.10.4.
+- [x] Persistence: options changes to external/flow/solar/wind values are overwritten by restored state on reload.
+- [x] Persistence: ticks shorter than 30 s keep postponing the delayed save, so it never writes.
+- [x] Persistence: restore fallback turns 40% into 100%, and applies sensor bias to the true temperature.
+- [x] Persistence: simulated time of day resumes from the snapshot, not the wall clock.
+- [x] R2C2 calibration: requested 300 min gives a 3,212 min slow time constant.
+- [x] Solver: allowed settings can diverge or raise OverflowError.
+- [x] Sensor: 0.1 °C delta misses 0.1 °C steps; suppressed reports still refresh timestamps.
+- [x] Services: area/entity targets rejected; reset with no fields does nothing.
+- [x] R2C2 default c_air (50,000) contradicts the documented 350,000.
+
+## Persistence fix review
+
+- Live input values are reused only while the settings behind them are unchanged.
+- Saves are written every 30 s instead of being postponed. Unload waits for the write.
+- Without a snapshot, the true temperature and power number restore the model; the degraded sensor and switch do not.
+- Simulated time of day follows the wall clock on resume; the day count is kept.
+- Verified: 41 local tests, plus 7 throwaway checks in Home Assistant 2026.10.4 covering reload, restore and save timing. Not tried on a live installation.
+
+## Calibration and solver fix review
+
+- R2C2 calibration solves for `r_ext` from the two-node cooling rate. Unreachable targets give a form error with the usable range.
+- Sub-steps now follow every node's total conductance, including weather, infiltration and radiator emission. The Simple model uses exponential solutions.
+- Verified at fast corners of the allowed ranges with 300 s ticks, against fine-step references, and through setup and options forms in Home Assistant 2026.10.4.
+- Entries calibrated before this fix keep their old `r_ext` until calibrated again.
+
+## Remaining bug fixes review
+
+- Suppressed readings are no longer written to Home Assistant; delta comparison tolerates floating-point error.
+- Outdoor override is unavailable while the daily profile is enabled.
+- Services accept every target type, and reject targets without a simulator. An empty reset returns to the initial temperature.
+- Removed the unused `control_mode` setting. The switch and number both remain available.
+- New R2C2 rooms default to c_air 350,000. Existing entries keep their stored value. Documented defaults and ranges now match the code.
+- Verified: 56 local tests and 20 throwaway checks in Home Assistant 2026.10.4. Not tried on a live installation.
+- Not addressed: radiator output reads about 10% low at 75/65/20, pipe delay also applies on closing, and wind and rain scale all loss paths equally.
+
+## Model accuracy review
+
+- Radiator water is split into 10 elements in series. Output follows the inlet-to-outlet profile, and calibration uses the same model.
+- Pipe delay is now the flushing of cooled supply water. Closing stops flow at once, lower flow takes longer, and a warm pipe needs less.
+- In R2C2 rooms, wind scales infiltration and rain scales fabric loss. Single-K models still combine both.
+- Steady output is within about 3% of the exact closed-form solution (previously 8–24% low), and 1.6% below the 75/65/20 rating.
+- Verified: 65 local tests and 22 throwaway checks in Home Assistant 2026.10.4. Not tried on a live installation.
+- Results from radiator rooms, and from R2C2 rooms using wind or rain, are not directly comparable with earlier runs.

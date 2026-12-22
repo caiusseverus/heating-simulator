@@ -274,16 +274,16 @@ def _poisson_sample(rng: random.Random, mean: float) -> int:
 @dataclass
 class WeatherProfile:
     """
-    Wind and rain effects on the effective heat loss coefficient (F-06, F-14).
+    Wind and rain effects on heat loss (F-06, F-14).
 
-    The combined effect is expressed as a dimensionless multiplier on the
-    base K-value (or equivalent 1/R for R2C2 models):
+    R2C2 rooms apply the wind factor to air leakage and the rain factor to
+    conduction through the fabric. Models with a single K-value use both:
 
-        K_eff = K_base × multiplier
+        K_eff = K_base × wind_factor × rain_factor
 
     Wind effect (F-06)
     ------------------
-    Wind increases infiltration and convective surface film conductance.
+    Wind drives air leakage. Its effect on wall conduction is small and ignored.
     At zero wind the contribution is 1.0 (no change).
 
         wind_factor = 1.0 + wind_coefficient × wind_speed_m_s
@@ -300,10 +300,6 @@ class WeatherProfile:
 
     `rain_moisture_factor` ≈ 0.0–0.5. `rain_intensity_fraction` is 0 (dry)
     to 1.0 (heavy rain).
-
-    Combined multiplier
-    -------------------
-        multiplier = wind_factor × rain_factor
 
     Both effects default to 0.0 (disabled), preserving existing behaviour
     when neither parameter is set.
@@ -324,11 +320,6 @@ class WeatherProfile:
     wind_coefficient: float = 0.0
     rain_intensity_fraction: float = 0.0
     rain_moisture_factor: float = 0.0
-
-    @property
-    def multiplier(self) -> float:
-        """Combined K multiplier. Returns 1.0 when all effects are disabled."""
-        return self.wind_factor * self.rain_factor
 
     @property
     def wind_factor(self) -> float:

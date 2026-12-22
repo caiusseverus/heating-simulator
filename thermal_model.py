@@ -30,13 +30,14 @@ Three models are available:
    Heat output to room follows BS EN 442 power law.
 
    C_rad·dT_rad/dt = Q_in − Q_out
-     Q_in  = valve × m_dot_max × C_water × (T_flow − T_rad)
+     Q_in  = valve × m_dot_max × C_water × (T_flow − T_return)
      Q_out = K_rad × |T_rad − T_room|^n × sign(T_rad − T_room)
 
    C_room·dT_room/dt = Q_out − K_loss·(T_room − T_ext)
 
-   Pipe delay is modelled as a first-in-first-out queue of valve changes
-   so the radiator only sees flow that was commanded N seconds ago.
+   The water is split into elements in series, so T_rad is their mean and
+   T_return is the last one. Pipe delay is the time needed to flush cooled
+   water out of the supply pipe after the valve opens.
 
 All models expose a common interface:
   .set_power_fraction(0–1)
@@ -52,7 +53,6 @@ All models expose a common interface:
 
 from __future__ import annotations
 import math
-from collections import deque
 from collections.abc import Callable
 from typing import Any
 
@@ -76,6 +76,69 @@ def _split_node_rates(capacitance: float, *terms: float) -> tuple[float, float, 
 
 
 C_WATER = 4182.0  # J/(kg·°C)
+
+
+def _stable_substep(*nodes: tuple[float, float]) -> float:
+    """Return a stable Euler step from each node's (conductance, capacitance).
+
+    The fastest rate in the network is at most twice the largest conductance to
+    capacitance ratio. Half the matching time constant therefore never overshoots.
+    Steps are a tenth of it, or 0.5 s where that is longer and still stable.
+    """
+    tau = 1.0 / max(conductance / capacitance for conductance, capacitance in nodes)
+    return min(tau / 2.0, max(tau / 10.0, 0.5))
+
+
+# ---------------------------------------------------------------------------
+# R2C2 cooling calibration
+# ---------------------------------------------------------------------------
+
+# Range accepted for r_ext by the config flow (°C/W).
+R_EXT_MIN = 0.0001
+R_EXT_MAX = 50.0
+
+
+class CoolingTauError(ValueError):
+    """The requested cooling time constant is not reachable with r_ext alone."""
+
+    def __init__(self, min_tau: float, max_tau: float) -> None:
+        super().__init__(f"Cooling time constant must be {min_tau:.0f}–{max_tau:.0f} s")
+        self.min_tau = min_tau
+        self.max_tau = max_tau
+
+
+def r2c2_cooling_tau(
+    c_air: float, c_fabric: float, r_fabric: float, r_ext: float, r_inf: float
+) -> float:
+    """Return the slow (long-term) cooling time constant of the R2C2 room (s)."""
+    g_fab, g_ext, g_inf = 1.0 / r_fabric, 1.0 / r_ext, 1.0 / r_inf
+    air = (g_fab + g_inf) / c_air
+    fabric = (g_fab + g_ext) / c_fabric
+    product = (g_fab * g_inf + g_fab * g_ext + g_inf * g_ext) / (c_air * c_fabric)
+    fast = (air + fabric + math.sqrt((air - fabric) ** 2 + 4.0 * g_fab**2 / (c_air * c_fabric))) / 2.0
+    # The two rates multiply to `product`; dividing avoids subtractive rounding.
+    return fast / product
+
+
+def solve_r_ext(
+    tau: float, c_air: float, c_fabric: float, r_fabric: float, r_inf: float
+) -> float:
+    """Find the r_ext that gives the requested slow cooling time constant (s)."""
+
+    def cooling_tau(r_ext: float) -> float:
+        return r2c2_cooling_tau(c_air, c_fabric, r_fabric, r_ext, r_inf)
+
+    lo, hi = R_EXT_MIN, R_EXT_MAX
+    if not cooling_tau(lo) <= tau <= cooling_tau(hi):
+        raise CoolingTauError(cooling_tau(lo), cooling_tau(hi))
+    # The time constant rises with r_ext, which spans several decades.
+    for _ in range(60):
+        mid = math.sqrt(lo * hi)
+        if cooling_tau(mid) < tau:
+            lo = mid
+        else:
+            hi = mid
+    return math.sqrt(lo * hi)
 
 # ---------------------------------------------------------------------------
 # Valve characteristic curves
@@ -218,7 +281,8 @@ class SimpleThermalModel:
         # Disturbance inputs (F-05, F-06, F-14) — default to neutral values.
         # Set each tick by the simulator coordinator before calling step().
         self.internal_gain_watts: float = 0.0   # F-05: occupancy + cooking (W)
-        self.weather_k_multiplier: float = 1.0  # F-06/F-14: wind/rain factor on K
+        self.wind_factor: float = 1.0   # F-06: scales infiltration loss
+        self.rain_factor: float = 1.0   # F-14: scales fabric loss
 
         self.heating_rate: float = 0.0
         self.heat_loss_rate: float = 0.0
@@ -240,7 +304,8 @@ class SimpleThermalModel:
             "effective_heater_power": self.effective_heater_power,
             "power_setpoint": self.power_setpoint,
             "internal_gain_watts": self.internal_gain_watts,
-            "weather_k_multiplier": self.weather_k_multiplier,
+            "wind_factor": self.wind_factor,
+            "rain_factor": self.rain_factor,
         }
 
     def from_state_dict(self, state: dict[str, Any]) -> None:
@@ -254,16 +319,15 @@ class SimpleThermalModel:
             self.power_setpoint = _clamp(float(state["power_setpoint"]), 0.0, 1.0)
         if "internal_gain_watts" in state:
             self.internal_gain_watts = float(state["internal_gain_watts"])
-        if "weather_k_multiplier" in state:
-            self.weather_k_multiplier = max(0.0, float(state["weather_k_multiplier"]))
+        for factor in ("wind_factor", "rain_factor"):
+            if factor in state:
+                setattr(self, factor, max(0.0, float(state[factor])))
 
     def step(self, dt: float) -> None:
         if dt <= 0:
             return
-        # The heater lag now uses the exact exponential solution so no sub-stepping
-        # is needed for stability. The room temperature ODE is also stable at typical
-        # update intervals (τ_room = C/K is on the order of hours).
-        self._euler(dt)
+        # Both stages use exponential solutions, so any dt is stable.
+        self._integrate(dt)
         k_eff = self.heat_loss_coeff * self.weather_k_multiplier
         self.heating_rate = (self.effective_heater_power + self.internal_gain_watts) / self.thermal_mass
         self.heat_loss_rate = (
@@ -271,23 +335,34 @@ class SimpleThermalModel:
         )
         self.net_heat_rate = self.heating_rate - self.heat_loss_rate
 
-    def _euler(self, dt: float) -> None:
+    def _integrate(self, dt: float) -> None:
         target = self.power_setpoint * self.heater_power_watts
         if self.thermal_inertia_tau > 0:
-            # Exact discrete-time solution of first-order lag — unconditionally stable
-            # for any dt, including dt >> τ (no clamping needed):
-            #   P_eff(t) = P_target + (P_eff(t−dt) − P_target) · exp(−dt/τ)
-            decay = math.exp(-dt / self.thermal_inertia_tau)
-            self.effective_heater_power = (
-                target + (self.effective_heater_power - target) * decay
-            )
+            # Exact first-order lag. The room receives the average power over the
+            # step, so the energy of a pulse does not depend on the tick length.
+            ratio = dt / self.thermal_inertia_tau
+            offset = self.effective_heater_power - target
+            average_power = target - offset * math.expm1(-ratio) / ratio
+            self.effective_heater_power = target + offset * math.exp(-ratio)
         else:
+            average_power = target
             self.effective_heater_power = target
         # F-06/F-14: apply weather multiplier to effective K before computing loss
         k_eff = self.heat_loss_coeff * self.weather_k_multiplier
         q_loss = k_eff * (self.temperature - self.external_temperature)
-        # F-05: add internal gain (occupancy + cooking) alongside heater output
-        self.temperature += (self.effective_heater_power + self.internal_gain_watts - q_loss) / self.thermal_mass * dt
+        # F-05: internal gain (occupancy + cooking) alongside heater output
+        change = (average_power + self.internal_gain_watts - q_loss) / self.thermal_mass * dt
+        # Exact room response to constant power: the net heat decays as the
+        # temperature approaches equilibrium.
+        decay = k_eff * dt / self.thermal_mass
+        if decay > 0:
+            change *= -math.expm1(-decay) / decay
+        self.temperature += change
+
+    @property
+    def weather_k_multiplier(self) -> float:
+        """Weather factor on the single loss coefficient of this model."""
+        return self.wind_factor * self.rain_factor
 
     @property
     def steady_state_temperature(self) -> float:
@@ -380,7 +455,8 @@ class R2C2ThermalModel:
 
         # Disturbance inputs (F-05, F-06, F-14) — default to neutral values.
         self.internal_gain_watts: float = 0.0   # F-05: occupancy + cooking (W) → air node
-        self.weather_k_multiplier: float = 1.0  # F-06/F-14: scales 1/r_ext and 1/r_inf
+        self.wind_factor: float = 1.0   # F-06: scales infiltration loss
+        self.rain_factor: float = 1.0   # F-14: scales fabric loss
 
         # Diagnostics
         self.heating_rate: float = 0.0
@@ -414,7 +490,8 @@ class R2C2ThermalModel:
             "power_setpoint": self.power_setpoint,
             "effective_heater_power": self.effective_heater_power,
             "internal_gain_watts": self.internal_gain_watts,
-            "weather_k_multiplier": self.weather_k_multiplier,
+            "wind_factor": self.wind_factor,
+            "rain_factor": self.rain_factor,
         }
 
     def from_state_dict(self, state: dict[str, Any]) -> None:
@@ -432,8 +509,9 @@ class R2C2ThermalModel:
             self.effective_heater_power = float(state["effective_heater_power"])
         if "internal_gain_watts" in state:
             self.internal_gain_watts = float(state["internal_gain_watts"])
-        if "weather_k_multiplier" in state:
-            self.weather_k_multiplier = max(0.0, float(state["weather_k_multiplier"]))
+        for factor in ("wind_factor", "rain_factor"):
+            if factor in state:
+                setattr(self, factor, max(0.0, float(state[factor])))
 
     @property
     def temperature(self) -> float:
@@ -443,10 +521,10 @@ class R2C2ThermalModel:
     def step(self, dt: float) -> None:
         if dt <= 0:
             return
-        # Sub-step to avoid numerical instability with small R values
-        # Stability criterion: sub_dt < min(C_air*R_fab, C_fab*R_ext) * 2
-        min_tau = min(self.c_air * self.r_fabric, self.c_fabric * self.r_ext)
-        max_sub = max(1.0, min_tau / 5.0)
+        max_sub = _stable_substep(
+            (1.0 / self.r_fabric + self.wind_factor / self.r_inf, self.c_air),
+            (1.0 / self.r_fabric + self.rain_factor / self.r_ext, self.c_fabric),
+        )
         remaining = dt
         while remaining > 0:
             sub = min(remaining, max_sub)
@@ -471,13 +549,13 @@ class R2C2ThermalModel:
         # Fabric ↔ air exchange
         q_fab_to_air = (self.t_fabric - self.t_air) / self.r_fabric
 
-        # F-06/F-14: weather multiplier scales conductance on external-facing paths.
-        # r_ext and r_inf are resistances, so effective conductance = multiplier / r.
+        # F-06/F-14: r_ext and r_inf are resistances, so conductance = factor / r.
+        # Wind drives air leakage; wet walls conduct better but do not leak more.
         # Air → outside via infiltration (wind raises effective conductance)
-        q_inf = (self.t_air - self.external_temperature) * (self.weather_k_multiplier / self.r_inf)
+        q_inf = (self.t_air - self.external_temperature) * (self.wind_factor / self.r_inf)
 
         # Fabric → outside via conduction (rain/moisture raises fabric conductance)
-        q_fab_to_ext = (self.t_fabric - self.external_temperature) * (self.weather_k_multiplier / self.r_ext)
+        q_fab_to_ext = (self.t_fabric - self.external_temperature) * (self.rain_factor / self.r_ext)
 
         # F-05: internal gain (occupancy + cooking) enters the air node
         dT_air = (
@@ -496,7 +574,7 @@ class R2C2ThermalModel:
 
     def _update_diagnostics(self) -> None:
         q_solar_air = self.solar_gain_watts * (1.0 - self.SOLAR_FABRIC_FRACTION)
-        q_inf_loss = (self.t_air - self.external_temperature) * (self.weather_k_multiplier / self.r_inf)
+        q_inf_loss = (self.t_air - self.external_temperature) * (self.wind_factor / self.r_inf)
         self.heating_rate, self.heat_loss_rate, self.net_heat_rate = _split_node_rates(
             self.c_air,
             self.effective_heater_power,
@@ -509,8 +587,8 @@ class R2C2ThermalModel:
     @property
     def total_heat_loss_watts(self) -> float:
         """Total instantaneous heat loss through all paths (W), including weather effects."""
-        q_inf = (self.t_air - self.external_temperature) * (self.weather_k_multiplier / self.r_inf)
-        q_fab = (self.t_fabric - self.external_temperature) * (self.weather_k_multiplier / self.r_ext)
+        q_inf = (self.t_air - self.external_temperature) * (self.wind_factor / self.r_inf)
+        q_fab = (self.t_fabric - self.external_temperature) * (self.rain_factor / self.r_ext)
         return q_inf + q_fab
 
     @property
@@ -530,46 +608,70 @@ class R2C2ThermalModel:
             "fabric_to_air_flux_w": round(self.fabric_heat_flux, 1),
             "total_heat_loss_w": round(self.total_heat_loss_watts, 1),
             "effective_u_value_W_per_C": round(self.effective_u_value, 2),
-            "weather_k_multiplier": round(self.weather_k_multiplier, 3),
+            "wind_factor": round(self.wind_factor, 3),
+            "rain_factor": round(self.rain_factor, 3),
             "infiltration_loss_w": round(
-                (self.t_air - self.external_temperature) * (self.weather_k_multiplier / self.r_inf), 1
+                (self.t_air - self.external_temperature) * (self.wind_factor / self.r_inf), 1
             ),
             "fabric_loss_w": round(
-                (self.t_fabric - self.external_temperature) * (self.weather_k_multiplier / self.r_ext), 1
+                (self.t_fabric - self.external_temperature) * (self.rain_factor / self.r_ext), 1
             ),
         }
 
 
 # ---------------------------------------------------------------------------
-# Shared radiator valve timing
+# Shared radiator water side
 # ---------------------------------------------------------------------------
 
-class _ValveDelay:
-    """Deliver valve commands at their due times on the model clock."""
+# Water elements in series along a radiator. The inlet is hotter than the outlet,
+# so output follows the mean water temperature, as EN 442 ratings assume.
+RADIATOR_ELEMENTS = 10
+
+
+def steady_radiator_output(
+    k_radiator: float, exponent: float, t_flow: float, t_room: float, flow_rate: float
+) -> float:
+    """Return the steady output (W) of the radiator model at a fixed room temperature."""
+    conductance = flow_rate * C_WATER
+    k_element = k_radiator / RADIATOR_ELEMENTS
+    water = t_flow
+    for _ in range(RADIATOR_ELEMENTS):
+        inlet, lo, hi = water, min(t_room, water), water
+        for _ in range(60):
+            water = (lo + hi) / 2.0
+            if conductance * (inlet - water) > k_element * max(0.0, water - t_room) ** exponent:
+                lo = water
+            else:
+                hi = water
+    return conductance * (t_flow - water)
+
+
+class _SupplyPipe:
+    """Cooled water that must be flushed out before hot water reaches the radiator.
+
+    `delay` is the flushing time at maximum flow, so lower flow takes longer.
+    Closing the valve stops flow at once. The standing water then cools gradually,
+    so a short pause needs only a short flush.
+    """
+
+    COOLING_TAU = 900.0  # s, typical of bare 15 mm copper pipe
 
     def __init__(self, delay: float) -> None:
         self.delay = max(0.0, delay)
-        self.position = 0.0
-        self._time = 0.0
-        self._pending: deque[tuple[float, float]] = deque()
+        self.cold = self.delay  # seconds of flushing left at maximum flow
 
-    def set_position(self, position: float) -> None:
-        if self.delay > 0.0:
-            self._pending.append((self._time + self.delay, position))
-        else:
-            self.position = position
-
-    def integrate(self, dt: float, max_sub: float, euler: Callable[[float], None]) -> None:
-        end = self._time + dt
-        while self._pending and self._pending[0][0] <= end:
-            due, position = self._pending.popleft()
-            elapsed = due - self._time
-            self._integrate_interval(elapsed, max_sub, euler)
-            dt -= elapsed
-            self._time = due
-            self.position = position
-        self._integrate_interval(dt, max_sub, euler)
-        self._time = end
+    def integrate(
+        self, dt: float, flow_fraction: float, max_sub: float, euler: Callable[[float], None]
+    ) -> None:
+        if flow_fraction <= 0.0:
+            self._integrate_interval(dt, max_sub, euler)
+            warm = (self.delay - self.cold) * math.exp(-dt / self.COOLING_TAU)
+            self.cold = self.delay - warm
+            return
+        flush = min(dt, self.cold / flow_fraction)
+        self._integrate_interval(flush, max_sub, euler)
+        self.cold = max(0.0, self.cold - dt * flow_fraction)
+        self._integrate_interval(dt - flush, max_sub, euler)
 
     @staticmethod
     def _integrate_interval(dt: float, max_sub: float, euler: Callable[[float], None]) -> None:
@@ -578,61 +680,29 @@ class _ValveDelay:
             euler(sub)
             dt -= sub
 
-    def to_state_dict(self) -> dict[str, Any]:
-        return {
-            "delay": self.delay,
-            "position": self.position,
-            "pending": [[due - self._time, position] for due, position in self._pending],
-        }
-
-    def restore(self, state: dict[str, Any], command: float) -> None:
-        if self.delay <= 0.0:
-            self.position = command
-            return
-
-        pipe = state.get("pipe_delay_state")
-        if isinstance(pipe, dict):
-            # When the configured delay changes, keep the age of each command.
-            delay_change = self.delay - float(pipe.get("delay"))
-            position = float(pipe.get("position"))
-            pending = deque()
-            for remaining, target in pipe.get("pending", ()):
-                remaining = float(remaining) + delay_change
-                target = float(target)
-                if remaining <= 0.0:
-                    position = target
-                else:
-                    pending.append((self._time + remaining, target))
-            self.position = position
-            self._pending = pending
-            return
-
-        slots = state.get("pipe_queue")
-        if isinstance(slots, list):
-            # Older snapshots store one command per second, with the head applied now.
-            size = max(1, int(round(self.delay)))
-            slots = [float(position) for position in slots[-size:]]
-            slots = [0.0] * (size - len(slots)) + slots
-            self.position = slots[0]
-            self._pending.clear()
-            phase = _clamp(float(state.get("pipe_accum", 0.0)), 0.0, 1.0)
-            for second, (previous, position) in enumerate(zip(slots, slots[1:] + [command]), 1):
-                if position != previous:
-                    self._pending.append((self._time + second - phase, position))
-            return
-
-        last_position = self._pending[-1][1] if self._pending else self.position
-        if command != last_position:
-            self.set_position(command)
-
 
 class _RadiatorModel:
     """Common water-side behavior for the radiator models."""
 
-    def __init__(self, pipe_delay: float) -> None:
+    def __init__(self, pipe_delay: float, initial_temp: float) -> None:
         self.pipe_delay = pipe_delay
         self.valve_fraction = 0.0
-        self._pipe = _ValveDelay(pipe_delay)
+        self._pipe = _SupplyPipe(pipe_delay)
+        self.t_rad = initial_temp  # radiator starts cold (= room temp)
+
+    @property
+    def t_rad(self) -> float:
+        """Mean water and metal temperature (°C). Setting it makes it uniform."""
+        return sum(self._water) / RADIATOR_ELEMENTS
+
+    @t_rad.setter
+    def t_rad(self, temp: float) -> None:
+        self._water = [temp] * RADIATOR_ELEMENTS
+
+    @property
+    def return_temperature(self) -> float:
+        """Temperature of the last water element, at the radiator outlet."""
+        return self._water[-1]
 
     @property
     def power_setpoint(self) -> float:
@@ -640,17 +710,75 @@ class _RadiatorModel:
 
     def set_power_fraction(self, fraction: float) -> None:
         """Set valve position 0–1."""
-        fraction = _clamp(fraction, 0.0, 1.0)
-        if fraction != self.valve_fraction:
-            self.valve_fraction = fraction
-            self._pipe.set_position(fraction)
+        self.valve_fraction = _clamp(fraction, 0.0, 1.0)
+
+    @property
+    def _valve_flow_fraction(self) -> float:
+        return _valve_flow(self.valve_fraction, self.valve_characteristic, self.valve_curve)
+
+    @property
+    def _supply_conductance(self) -> float:
+        """Heat capacity flow of hot water into the radiator (W/°C)."""
+        if self._pipe.cold > 0.0:
+            return 0.0
+        return self._valve_flow_fraction * self.flow_rate_max * C_WATER
 
     @property
     def current_water_heat_input(self) -> float:
         """Water-side heat flow at the current supply, return and valve position."""
-        position = self._pipe.position if self.pipe_delay > 0.0 else self.valve_fraction
-        flow = _valve_flow(position, self.valve_characteristic, self.valve_curve)
-        return flow * self.flow_rate_max * C_WATER * (self.flow_temperature - self.t_rad)
+        return self._supply_conductance * (self.flow_temperature - self.return_temperature)
+
+    def _water_state(self) -> dict[str, Any]:
+        state: dict[str, Any] = {"t_rad": self.t_rad, "radiator_water": list(self._water)}
+        if self._pipe.delay > 0.0:
+            state["pipe_cold_fraction"] = self._pipe.cold / self._pipe.delay
+        return state
+
+    def _restore_water_state(self, state: dict[str, Any]) -> None:
+        """Restore after the valve position, which older snapshots need here."""
+        if "t_rad" in state:
+            self.t_rad = float(state["t_rad"])
+        water = state.get("radiator_water")
+        if isinstance(water, list) and len(water) == RADIATOR_ELEMENTS:
+            self._water = [float(temp) for temp in water]
+        if "pipe_cold_fraction" in state:
+            self._pipe.cold = self._pipe.delay * _clamp(float(state["pipe_cold_fraction"]), 0.0, 1.0)
+        elif self._valve_flow_fraction > 0.0:
+            self._pipe.cold = 0.0
+
+    def _advance_water(self, dt: float) -> tuple[float, float]:
+        """Advance the water one Euler step and return heat input and output (W)."""
+        supply = self._supply_conductance
+        q_in = self.current_water_heat_input
+        room = self.temperature
+        k_element = self.k_radiator / RADIATOR_ELEMENTS
+        scale = dt * RADIATOR_ELEMENTS / self.c_radiator
+        q_out = 0.0
+        upstream = self.flow_temperature
+        water = []
+        for temp in self._water:
+            # BS EN 442 power law. Below room temperature the element absorbs heat.
+            delta = temp - room
+            emitted = math.copysign(k_element * abs(delta) ** self.radiator_exponent, delta)
+            q_out += emitted
+            water.append(temp + (supply * (upstream - temp) - emitted) * scale)
+            upstream = temp
+        self._water = water
+        return q_in, q_out
+
+    @property
+    def _emission_conductance(self) -> float:
+        """Largest slope of the emission power law in the current state (W/°C)."""
+        room = self.temperature
+        delta = max(abs(temp - room) for temp in (self.flow_temperature, *self._water))
+        exponent = self.radiator_exponent
+        return self.k_radiator * exponent * delta ** (exponent - 1.0)
+
+    @property
+    def _water_node(self) -> tuple[float, float]:
+        """Conductance and capacitance that limit the stable water step."""
+        flow = RADIATOR_ELEMENTS * self.flow_rate_max * C_WATER
+        return flow + self._emission_conductance, self.c_radiator
 
 
 # ---------------------------------------------------------------------------
@@ -668,7 +796,7 @@ class WetRadiatorModel(_RadiatorModel):
 
     Heat flows
     ----------
-    Q_in   = valve_fraction × m_dot_max × C_water × (T_flow − T_rad)
+    Q_in   = valve_fraction × m_dot_max × C_water × (T_flow − T_return)
              — heat delivered by hot water to radiator body
              — negative when cooler supply water draws heat from the radiator
 
@@ -692,8 +820,8 @@ class WetRadiatorModel(_RadiatorModel):
 
     Pipe delay
     ----------
-    Optional FIFO queue buffers valve commands so the radiator only
-    sees flow that was commanded `pipe_delay` seconds ago.
+    Optional. Cooled water in the supply pipe is flushed out before hot water
+    arrives. Closing the valve stops flow at once. See _SupplyPipe.
 
     Parameters
     ----------
@@ -715,7 +843,7 @@ class WetRadiatorModel(_RadiatorModel):
     c_room : float
         Room thermal mass (J/°C).
     pipe_delay : float
-        Dead time from valve change to hot water arriving (s).
+        Time to flush a fully cooled supply pipe at maximum flow (s).
     valve_curve : tuple or None
         Optional normalized position-to-flow table from parse_valve_curve.
     """
@@ -736,7 +864,7 @@ class WetRadiatorModel(_RadiatorModel):
         *,
         valve_curve: tuple[tuple[float, float], ...] | None = None,
     ):
-        super().__init__(pipe_delay)
+        super().__init__(pipe_delay, initial_temp)
         self.flow_temperature = flow_temperature
         self.c_radiator = c_radiator
         self.k_radiator = k_radiator
@@ -748,13 +876,13 @@ class WetRadiatorModel(_RadiatorModel):
         self.valve_curve = valve_curve
 
         # State
-        self.t_rad: float = initial_temp    # radiator starts cold (= room temp)
         self.t_room: float = initial_temp
         self.external_temperature: float = initial_external_temp
 
         # Disturbance inputs (F-05, F-06, F-14) — default to neutral values.
         self.internal_gain_watts: float = 0.0   # F-05: occupancy + cooking (W)
-        self.weather_k_multiplier: float = 1.0  # F-06/F-14: wind/rain factor on K
+        self.wind_factor: float = 1.0   # F-06: scales infiltration loss
+        self.rain_factor: float = 1.0   # F-14: scales fabric loss
 
         # Diagnostics
         self.effective_heater_power: float = 0.0   # Q_out (W to room)
@@ -763,6 +891,11 @@ class WetRadiatorModel(_RadiatorModel):
         self.heating_rate: float = 0.0             # °C/s room
         self.heat_loss_rate: float = 0.0           # °C/s room
         self.net_heat_rate: float = 0.0            # °C/s room
+
+    @property
+    def weather_k_multiplier(self) -> float:
+        """Weather factor on the single loss coefficient of this model."""
+        return self.wind_factor * self.rain_factor
 
     @property
     def temperature(self) -> float:
@@ -784,7 +917,6 @@ class WetRadiatorModel(_RadiatorModel):
     def to_state_dict(self) -> dict[str, Any]:
         return {
             "t_room": self.t_room,
-            "t_rad": self.t_rad,
             "external_temperature": self.external_temperature,
             "flow_temperature": self.flow_temperature,
             "valve_fraction": self.valve_fraction,
@@ -792,15 +924,14 @@ class WetRadiatorModel(_RadiatorModel):
             "q_in_watts": self.q_in_watts,
             "q_out_watts": self.q_out_watts,
             "internal_gain_watts": self.internal_gain_watts,
-            "weather_k_multiplier": self.weather_k_multiplier,
-            "pipe_delay_state": self._pipe.to_state_dict(),
+            "wind_factor": self.wind_factor,
+            "rain_factor": self.rain_factor,
+            **self._water_state(),
         }
 
     def from_state_dict(self, state: dict[str, Any]) -> None:
         if "t_room" in state:
             self.t_room = float(state["t_room"])
-        if "t_rad" in state:
-            self.t_rad = float(state["t_rad"])
         if "external_temperature" in state:
             self.external_temperature = float(state["external_temperature"])
         if "flow_temperature" in state:
@@ -815,31 +946,24 @@ class WetRadiatorModel(_RadiatorModel):
             self.q_out_watts = float(state["q_out_watts"])
         if "internal_gain_watts" in state:
             self.internal_gain_watts = float(state["internal_gain_watts"])
-        if "weather_k_multiplier" in state:
-            self.weather_k_multiplier = max(0.0, float(state["weather_k_multiplier"]))
-        self._pipe.restore(state, self.valve_fraction)
+        for factor in ("wind_factor", "rain_factor"):
+            if factor in state:
+                setattr(self, factor, max(0.0, float(state[factor])))
+        self._restore_water_state(state)
 
     def step(self, dt: float) -> None:
         if dt <= 0:
             return
-        # Sub-step: stability requires sub_dt << C_rad / (m_dot * C_water)
-        # Minimum charging tau = C_rad / (m_dot_max * C_water)
-        min_tau = self.c_radiator / max(0.001, self.flow_rate_max * C_WATER)
-        max_sub = max(0.5, min_tau / 10.0)
-        self._pipe.integrate(dt, max_sub, self._euler)
+        emission = self._emission_conductance
+        max_sub = _stable_substep(
+            self._water_node,
+            (emission + self.heat_loss_coeff * self.weather_k_multiplier, self.c_room),
+        )
+        self._pipe.integrate(dt, self._valve_flow_fraction, max_sub, self._euler)
         self._update_diagnostics()
 
     def _euler(self, dt: float) -> None:
-        q_in = self.current_water_heat_input
-
-        # --- Heat output from radiator to room ---
-        # BS EN 442 power law: Q = K * |ΔT|^n
-        delta_rad_room = self.t_rad - self.t_room
-        if delta_rad_room > 0:
-            q_out = self.k_radiator * (delta_rad_room ** self.radiator_exponent)
-        else:
-            # Radiator is cooler than room — it acts as a heat sink (rare but possible)
-            q_out = -self.k_radiator * ((-delta_rad_room) ** self.radiator_exponent)
+        q_in, q_out = self._advance_water(dt)
 
         # --- Room heat loss ---
         # F-06/F-14: weather multiplier scales the effective K for room→outside loss
@@ -847,11 +971,9 @@ class WetRadiatorModel(_RadiatorModel):
         q_loss = k_eff * (self.t_room - self.external_temperature)
 
         # --- Integrate ---
-        dT_rad = (q_in - q_out) / self.c_radiator
         # F-05: internal gain (occupancy + cooking) enters room directly
         dT_room = (q_out + self.internal_gain_watts - q_loss) / self.c_room
 
-        self.t_rad += dT_rad * dt
         self.t_room += dT_room * dt
 
         self.q_in_watts = q_in
@@ -874,11 +996,6 @@ class WetRadiatorModel(_RadiatorModel):
         """Current heat output as fraction of nominal (at ΔT50)."""
         nom = self.nominal_output_at_dt50
         return self.q_out_watts / nom if nom > 0 else 0.0
-
-    @property
-    def return_temperature(self) -> float:
-        """Outlet temperature of the well-mixed radiator water node."""
-        return self.t_rad
 
     @property
     def extra_state(self) -> dict:
@@ -913,7 +1030,7 @@ class R2C2RadiatorModel(_RadiatorModel):
     Heat flows
     ----------
     Boiler → radiator:
-      Q_in  = valve × ṁ_max × C_water × (T_flow − T_rad)
+      Q_in  = valve × ṁ_max × C_water × (T_flow − T_return)
 
     Radiator output split (BS EN 442 / ISO 11855):
       A panel radiator's convective fraction varies by type:
@@ -1000,7 +1117,7 @@ class R2C2RadiatorModel(_RadiatorModel):
         valve_curve: tuple[tuple[float, float], ...] | None = None,
     ):
         # Radiator parameters
-        super().__init__(pipe_delay)
+        super().__init__(pipe_delay, initial_temp)
         self.flow_temperature = flow_temperature
         self.c_radiator = c_radiator
         self.k_radiator = k_radiator
@@ -1022,7 +1139,6 @@ class R2C2RadiatorModel(_RadiatorModel):
         self.window_transmittance = window_transmittance
 
         # State variables
-        self.t_rad: float = initial_temp      # radiator starts cold (= room)
         self.t_air: float = initial_temp
         self.t_fabric: float = initial_temp
         self.external_temperature: float = initial_external_temp
@@ -1030,7 +1146,8 @@ class R2C2RadiatorModel(_RadiatorModel):
 
         # Disturbance inputs (F-05, F-06, F-14) — default to neutral values.
         self.internal_gain_watts: float = 0.0   # F-05: occupancy + cooking (W) → air node
-        self.weather_k_multiplier: float = 1.0  # F-06/F-14: wind/rain factor on external resistances
+        self.wind_factor: float = 1.0   # F-06: scales infiltration loss
+        self.rain_factor: float = 1.0   # F-14: scales fabric loss
 
         # Diagnostics (updated each step)
         self.effective_heater_power: float = 0.0  # total Q_out W from radiator
@@ -1075,7 +1192,6 @@ class R2C2RadiatorModel(_RadiatorModel):
         return {
             "t_air": self.t_air,
             "t_fabric": self.t_fabric,
-            "t_rad": self.t_rad,
             "external_temperature": self.external_temperature,
             "solar_irradiance": self.solar_irradiance,
             "flow_temperature": self.flow_temperature,
@@ -1088,8 +1204,9 @@ class R2C2RadiatorModel(_RadiatorModel):
             "solar_gain_watts": self.solar_gain_watts,
             "fabric_heat_flux": self.fabric_heat_flux,
             "internal_gain_watts": self.internal_gain_watts,
-            "weather_k_multiplier": self.weather_k_multiplier,
-            "pipe_delay_state": self._pipe.to_state_dict(),
+            "wind_factor": self.wind_factor,
+            "rain_factor": self.rain_factor,
+            **self._water_state(),
         }
 
     def from_state_dict(self, state: dict[str, Any]) -> None:
@@ -1097,8 +1214,6 @@ class R2C2RadiatorModel(_RadiatorModel):
             self.t_air = float(state["t_air"])
         if "t_fabric" in state:
             self.t_fabric = float(state["t_fabric"])
-        if "t_rad" in state:
-            self.t_rad = float(state["t_rad"])
         if "external_temperature" in state:
             self.external_temperature = float(state["external_temperature"])
         if "solar_irradiance" in state:
@@ -1123,9 +1238,10 @@ class R2C2RadiatorModel(_RadiatorModel):
             self.fabric_heat_flux = float(state["fabric_heat_flux"])
         if "internal_gain_watts" in state:
             self.internal_gain_watts = float(state["internal_gain_watts"])
-        if "weather_k_multiplier" in state:
-            self.weather_k_multiplier = max(0.0, float(state["weather_k_multiplier"]))
-        self._pipe.restore(state, self.valve_fraction)
+        for factor in ("wind_factor", "rain_factor"):
+            if factor in state:
+                setattr(self, factor, max(0.0, float(state[factor])))
+        self._restore_water_state(state)
 
     # ------------------------------------------------------------------
     # Integration
@@ -1134,27 +1250,22 @@ class R2C2RadiatorModel(_RadiatorModel):
     def step(self, dt: float) -> None:
         if dt <= 0:
             return
-        # Sub-step size: limited by the fastest time constant in the system.
-        # For the radiator: τ_rad_charge = C_rad / (ṁ_max × C_water)
-        # For the room nodes: τ_air_fab = C_air × R_fab
-        tau_rad = self.c_radiator / max(0.001, self.flow_rate_max * C_WATER)
-        tau_air = self.c_air * self.r_fabric
-        max_sub = max(0.5, min(tau_rad, tau_air) / 10.0)
-        self._pipe.integrate(dt, max_sub, self._euler)
+        emission = self._emission_conductance
+        room = 1.0 / self.r_fabric + emission
+        max_sub = _stable_substep(
+            self._water_node,
+            (room + self.wind_factor / self.r_inf, self.c_air),
+            (room + self.rain_factor / self.r_ext, self.c_fabric),
+        )
+        self._pipe.integrate(dt, self._valve_flow_fraction, max_sub, self._euler)
         self._update_diagnostics()
 
     def _euler(self, dt: float) -> None:
-        q_in = self.current_water_heat_input
+        q_in, q_out = self._advance_water(dt)
 
         # --- Radiator heat output split (BS EN 442 / ISO 11855) ---
-        # Q_out total follows the power law referenced to air temperature.
         # The convective fraction heats the air directly; the radiative fraction
         # is absorbed by fabric surfaces (walls, floor, ceiling).
-        delta_rad_air = self.t_rad - self.t_air
-        if delta_rad_air > 0:
-            q_out = self.k_radiator * (delta_rad_air ** self.radiator_exponent)
-        else:
-            q_out = -self.k_radiator * ((-delta_rad_air) ** self.radiator_exponent)
         q_conv = q_out * self.radiator_convective_fraction        # → air node
         q_rad  = q_out * (1.0 - self.radiator_convective_fraction)  # → fabric node
 
@@ -1165,12 +1276,11 @@ class R2C2RadiatorModel(_RadiatorModel):
 
         # --- Room heat exchange ---
         q_fab_to_air = (self.t_fabric - self.t_air) / self.r_fabric
-        # F-06/F-14: weather multiplier scales external-facing conductances
-        q_inf        = (self.t_air    - self.external_temperature) * (self.weather_k_multiplier / self.r_inf)
-        q_fab_to_ext = (self.t_fabric - self.external_temperature) * (self.weather_k_multiplier / self.r_ext)
+        # F-06/F-14: wind drives air leakage, rain raises wall conductance
+        q_inf        = (self.t_air    - self.external_temperature) * (self.wind_factor / self.r_inf)
+        q_fab_to_ext = (self.t_fabric - self.external_temperature) * (self.rain_factor / self.r_ext)
 
         # --- ODEs ---
-        dT_rad = (q_in - q_out) / self.c_radiator
 
         dT_air = (
             q_conv                       # convective portion of radiator output → air
@@ -1188,7 +1298,6 @@ class R2C2RadiatorModel(_RadiatorModel):
         ) / self.c_fabric
 
         # --- Integrate ---
-        self.t_rad     += dT_rad * dt
         self.t_air     += dT_air * dt
         self.t_fabric  += dT_fab * dt
 
@@ -1202,7 +1311,7 @@ class R2C2RadiatorModel(_RadiatorModel):
         self.fabric_heat_flux       = q_fab_to_air
 
     def _update_diagnostics(self) -> None:
-        q_inf = (self.t_air - self.external_temperature) * (self.weather_k_multiplier / self.r_inf)
+        q_inf = (self.t_air - self.external_temperature) * (self.wind_factor / self.r_inf)
         q_solar_air = self.solar_gain_watts * (1.0 - self.SOLAR_FABRIC_FRACTION)
         self.heating_rate, self.heat_loss_rate, self.net_heat_rate = _split_node_rates(
             self.c_air,
@@ -1218,11 +1327,6 @@ class R2C2RadiatorModel(_RadiatorModel):
     # ------------------------------------------------------------------
 
     @property
-    def return_temperature(self) -> float:
-        """Outlet temperature of the well-mixed radiator water node."""
-        return self.t_rad
-
-    @property
     def nominal_output_at_dt50(self) -> float:
         return self.k_radiator * (50.0 ** self.radiator_exponent)
 
@@ -1234,8 +1338,8 @@ class R2C2RadiatorModel(_RadiatorModel):
     @property
     def total_heat_loss_watts(self) -> float:
         """Total heat loss through all external paths (W), including weather effects."""
-        q_inf = (self.t_air    - self.external_temperature) * (self.weather_k_multiplier / self.r_inf)
-        q_fab = (self.t_fabric - self.external_temperature) * (self.weather_k_multiplier / self.r_ext)
+        q_inf = (self.t_air    - self.external_temperature) * (self.wind_factor / self.r_inf)
+        q_fab = (self.t_fabric - self.external_temperature) * (self.rain_factor / self.r_ext)
         return q_inf + q_fab
 
     @property
@@ -1247,8 +1351,8 @@ class R2C2RadiatorModel(_RadiatorModel):
 
     @property
     def extra_state(self) -> dict:
-        q_inf = (self.t_air - self.external_temperature) * (self.weather_k_multiplier / self.r_inf)
-        q_fab = (self.t_fabric - self.external_temperature) * (self.weather_k_multiplier / self.r_ext)
+        q_inf = (self.t_air - self.external_temperature) * (self.wind_factor / self.r_inf)
+        q_fab = (self.t_fabric - self.external_temperature) * (self.rain_factor / self.r_ext)
         return {
             "radiator_temperature":      round(self.t_rad, 2),
             "fabric_temperature":        round(self.t_fabric, 2),
@@ -1259,7 +1363,8 @@ class R2C2RadiatorModel(_RadiatorModel):
             "convective_fraction":       self.radiator_convective_fraction,
             "return_temperature":        round(self.return_temperature, 2),
             "internal_gain_w":           round(self.internal_gain_watts, 1),
-            "weather_k_multiplier":      round(self.weather_k_multiplier, 3),
+            "wind_factor": round(self.wind_factor, 3),
+            "rain_factor": round(self.rain_factor, 3),
             "solar_gain_w":              round(self.solar_gain_watts, 1),
             "fabric_to_air_flux_w":      round(self.fabric_heat_flux, 1),
             "infiltration_loss_w":       round(q_inf, 1),

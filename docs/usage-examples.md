@@ -2,7 +2,7 @@
 
 ---
 
-## Control Modes
+## Controlling the Heater
 
 ### PWM thermostat (all models)
 
@@ -237,14 +237,14 @@ hours_to_show: 6
 
 ### 1. Validate a hysteresis thermostat
 
-1. Use the **Simple** model, `pwm` control mode.
+1. Use the **Simple** model.
 2. Configure `climate.generic_thermostat` pointing at `switch.*_heater_switch_pwm` and `sensor.*_room_temperature`.
 3. Set `update_interval_seconds = 1` for fast feedback.
 4. Observe the switching pattern and temperature band.
 
 ### 2. Tune a PID controller
 
-1. Use the **Wet Radiator** model, `linear` control mode.
+1. Use the **Wet Radiator** model.
 2. Drive `number.*_valve_position` from your PID output.
 3. Start with `preset: cold_start`, set a comfort setpoint, and observe the step response.
 4. Tune PID gains to minimise overshoot and settling time.

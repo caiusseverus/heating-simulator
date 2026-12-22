@@ -6,7 +6,6 @@ DOMAIN = "heating_simulator"
 # Config entry keys — shared
 # ---------------------------------------------------------------------------
 CONF_MODEL_TYPE = "model_type"
-CONF_CONTROL_MODE = "control_mode"
 CONF_INITIAL_TEMP = "initial_temperature"
 CONF_EXTERNAL_TEMP = "external_temperature_entity"
 CONF_EXTERNAL_TEMP_FIXED = "external_temperature_fixed"
@@ -111,12 +110,6 @@ MODEL_RADIATOR = "radiator"          # Wet radiator with explicit water temperat
 MODEL_R2C2_RADIATOR = "r2c2_radiator"  # Full model: wet radiator + R2C2 room + solar
 
 # ---------------------------------------------------------------------------
-# Control modes
-# ---------------------------------------------------------------------------
-CONTROL_MODE_LINEAR = "linear"   # 0–100% power/valve
-CONTROL_MODE_PWM = "pwm"         # on/off switch
-
-# ---------------------------------------------------------------------------
 # Defaults — shared
 # ---------------------------------------------------------------------------
 DEFAULT_INITIAL_TEMP = 18.0
@@ -131,7 +124,7 @@ DEFAULT_THERMAL_INERTIA = 0.0
 
 # Defaults — R2C2
 # Represents a typical furnished room (~20 m²) with moderate insulation.
-DEFAULT_C_AIR = 50000.0
+DEFAULT_C_AIR = 350000.0  # air plus furnishings, not air alone
 DEFAULT_C_FABRIC = 3000000.0
 DEFAULT_R_FABRIC = 0.01
 DEFAULT_R_EXT = 0.02

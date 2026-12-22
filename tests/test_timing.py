@@ -43,13 +43,16 @@ def load_coordinator(clock):
         time=clock,
         timedelta=timedelta,
         math=math,
-        dt_util=SimpleNamespace(utcnow=lambda: datetime.now(timezone.utc)),
+        dt_util=SimpleNamespace(
+            utcnow=lambda: datetime.now(timezone.utc), parse_datetime=datetime.fromisoformat,
+        ),
         async_track_time_interval=lambda hass, handler, interval: hass.track_interval(
             handler, interval
         ),
         async_track_state_change_event=lambda hass, ids, handler: hass.watch_states(ids),
         EVENT_HOMEASSISTANT_STOP="homeassistant_stop",
         _STORAGE_VERSION=1,
+        _SAVE_DELAY_SECONDS=30,
         _LOGGER=logging.getLogger(__name__),
     )
     exec(compile(ast.fix_missing_locations(module), str(ROOT / "__init__.py"), "exec"), namespace)
@@ -124,7 +127,7 @@ class CoordinatorTimingTests(unittest.TestCase):
         sim._control_listeners = []
         sim._ext_temp_profile = SimpleNamespace(enabled=False)
         sim._occupancy_profile = SimpleNamespace(gain_at=lambda _: 0.0)
-        sim._weather_profile = SimpleNamespace(multiplier=1.0)
+        sim._weather_profile = SimpleNamespace(wind_factor=1.0, rain_factor=1.0)
         sim._schedule_state_save = lambda: None
         return sim, clock
 
@@ -190,6 +193,14 @@ class CoordinatorTimingTests(unittest.TestCase):
         self.tick(sim, clock, 30.0)
         self.assertAlmostEqual(self.energy(sim), 22800.0, places=7)
         self.assertAlmostEqual(sim._sim_time_s, 30.0)
+
+    def test_reset_without_fields_returns_to_initial_temperature(self):
+        for fields, expected in (({}, 19.0), ({"t_room": 12.0}, 12.0), ({"t_rad": 40.0}, 20.0)):
+            with self.subTest(fields=fields):
+                sim, _ = self.make_simulator()
+                sim.config = {"initial_temperature": 19.0}
+                sim.reset_model(**fields)
+                self.assertEqual(sim.model.temperature, expected)
 
     def test_delayed_tick_uses_actual_elapsed_time(self):
         sim, clock = self.make_simulator()
@@ -294,7 +305,7 @@ class RadiatorCompensationTimingTests(unittest.TestCase):
         )
         sim._occupancy_profile = SimpleNamespace(gain_at=lambda _: 0.0)
         sim._weather_profile = SimpleNamespace(
-            multiplier=1.0, wind_speed_m_s=0.0, rain_intensity_fraction=0.0,
+            wind_factor=1.0, rain_factor=1.0, wind_speed_m_s=0.0, rain_intensity_fraction=0.0,
         )
         sim._schedule_state_save = lambda: None
         sim.entry = SimpleNamespace(entry_id="test")

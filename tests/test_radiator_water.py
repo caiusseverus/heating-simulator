@@ -27,7 +27,9 @@ class RadiatorWaterTests(unittest.TestCase):
                         radiator.c_radiator * (radiator.t_rad - initial_return),
                         0.1 * (water_heat - radiator.q_out_watts),
                     )
-                    self.assertEqual(radiator.return_temperature, radiator.t_rad)
+                    # Supply water reaches the inlet end first.
+                    if valve:
+                        self.assertEqual(radiator.return_temperature > radiator.t_rad, supply < 55)
 
     def test_coarse_step_splits_at_valve_arrival(self):
         for model in RADIATORS:
@@ -47,44 +49,87 @@ class RadiatorWaterTests(unittest.TestCase):
                 self.assertAlmostEqual(coarse.t_rad, split.t_rad)
                 self.assertAlmostEqual(coarse.temperature, split.temperature)
 
-    def test_fractional_pulse_survives_snapshot_restore(self):
+    def make_warm_pipe(self, model, delay=60.0):
+        """Return a radiator whose pipe has just been flushed at full flow."""
+        radiator = model(pipe_delay=delay, initial_external_temp=18.0)
+        radiator.set_power_fraction(1.0)
+        radiator.step(delay)
+        self.assertGreater(radiator.current_water_heat_input, 0.0)
+        return radiator
+
+    def arrival_time(self, radiator, valve):
+        radiator.set_power_fraction(valve)
+        elapsed = 0.0
+        while radiator.current_water_heat_input == 0.0:
+            radiator.step(0.5)
+            elapsed += 0.5
+        return elapsed
+
+    def test_closing_stops_flow_at_once(self):
         for model in RADIATORS:
             with self.subTest(model=model.__name__):
-                original = model(pipe_delay=2.25, initial_external_temp=18.0)
-                original.set_power_fraction(1.0)
-                original.step(0.375)
-                original.set_power_fraction(0.0)
-                saved = json.loads(json.dumps(original.to_state_dict()))
-                restored = model(pipe_delay=2.25, initial_external_temp=18.0)
-                restored.from_state_dict(saved)
+                radiator = self.make_warm_pipe(model)
+                radiator.set_power_fraction(0.0)
+                self.assertEqual(radiator.current_water_heat_input, 0.0)
+                radiator.step(1.0)
+                self.assertEqual(radiator.q_in_watts, 0.0)
 
-                original.step(2.625)
-                restored.step(2.625)
+    def test_flushing_a_cold_pipe_takes_longer_at_lower_flow(self):
+        for model in RADIATORS:
+            for valve, expected in ((1.0, 60.0), (0.5, 120.0)):
+                with self.subTest(model=model.__name__, valve=valve):
+                    radiator = model(pipe_delay=60.0, initial_external_temp=18.0)
+                    self.assertAlmostEqual(self.arrival_time(radiator, valve), expected)
 
-                reference = model(initial_external_temp=18.0)
-                reference.step(2.25)
-                reference.set_power_fraction(1.0)
-                reference.step(0.375)
-                reference.set_power_fraction(0.0)
-                reference.step(0.375)
+    def test_pause_length_sets_the_next_delay(self):
+        for model in RADIATORS:
+            for pause, low, high in ((0.0, 0.0, 0.0), (60.0, 3.0, 5.0), (7200.0, 59.0, 60.0)):
+                with self.subTest(model=model.__name__, pause=pause):
+                    radiator = self.make_warm_pipe(model)
+                    radiator.set_power_fraction(0.0)
+                    if pause:
+                        radiator.step(pause)
+                    self.assertTrue(low <= self.arrival_time(radiator, 1.0) <= high)
 
-                self.assertGreater(restored.t_rad, 18.0)
-                self.assertAlmostEqual(restored.t_rad, reference.t_rad)
-                self.assertAlmostEqual(restored.t_rad, original.t_rad)
-                self.assertEqual(restored.current_water_heat_input, 0.0)
-
-    def test_legacy_delay_snapshot_preserves_queue_and_fractional_phase(self):
+    def test_pulses_shorter_than_the_delay_still_deliver_heat(self):
         for model in RADIATORS:
             with self.subTest(model=model.__name__):
-                restored = model(pipe_delay=3.0, initial_external_temp=18.0)
-                restored.from_state_dict({
-                    "valve_fraction": 0.0, "pipe_queue": [0.0, 1.0, 1.0], "pipe_accum": 0.25,
-                })
-                restored.step(0.5)
-                self.assertEqual(restored.current_water_heat_input, 0.0)
-                restored.step(0.25)
-                self.assertEqual(restored.t_rad, 18.0)
-                self.assertGreater(restored.current_water_heat_input, 0.0)
-                restored.step(2.0)
-                self.assertGreater(restored.t_rad, 18.0)
-                self.assertEqual(restored.current_water_heat_input, 0.0)
+                radiator = model(pipe_delay=60.0, initial_external_temp=18.0)
+                for _ in range(10):
+                    radiator.set_power_fraction(1.0)
+                    radiator.step(20.0)
+                    radiator.set_power_fraction(0.0)
+                    radiator.step(40.0)
+                self.assertGreater(radiator.t_rad, 25.0)
+
+    def test_snapshot_keeps_water_profile_and_flushing_progress(self):
+        for model in RADIATORS:
+            for elapsed in (20.0, 100.0):
+                with self.subTest(model=model.__name__, elapsed=elapsed):
+                    original = model(pipe_delay=60.0, initial_external_temp=18.0)
+                    original.set_power_fraction(1.0)
+                    original.step(elapsed)
+                    restored = model(pipe_delay=60.0, initial_external_temp=18.0)
+                    restored.from_state_dict(json.loads(json.dumps(original.to_state_dict())))
+                    for radiator in (original, restored):
+                        radiator.step(50.0)
+                    self.assertGreater(restored.t_rad, 18.0)
+                    self.assertAlmostEqual(restored.t_rad, original.t_rad)
+                    self.assertAlmostEqual(restored.return_temperature, original.return_temperature)
+
+    def test_older_snapshot_starts_uniform_with_pipe_matching_valve(self):
+        for model in RADIATORS:
+            for valve in (0.0, 1.0):
+                with self.subTest(model=model.__name__, valve=valve):
+                    restored = model(pipe_delay=60.0)
+                    restored.from_state_dict({
+                        "t_rad": 45.0, "valve_fraction": valve,
+                        "pipe_delay_state": {"delay": 60.0, "position": valve, "pending": []},
+                    })
+                    self.assertAlmostEqual(restored.t_rad, 45.0)
+                    self.assertEqual(restored.return_temperature, 45.0)
+                    self.assertEqual(restored.current_water_heat_input > 0.0, valve > 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

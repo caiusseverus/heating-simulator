@@ -88,8 +88,8 @@ class _BaseNumber(NumberEntity, RestoreEntity):
 
 class PowerInputNumber(_BaseNumber):
     """
-    Heater power 0–100% for linear mode, or valve position 0–100% for radiator model.
-    In PWM mode this still works as a direct override.
+    Heater power 0–100%, or valve position 0–100% for the radiator models.
+    The heater switch drives the same input between 0% and 100%.
     """
     _attr_native_min_value = 0.0
     _attr_native_max_value = 100.0
@@ -122,6 +122,8 @@ class PowerInputNumber(_BaseNumber):
 
 
 class ExternalTempOverride(_BaseNumber):
+    """Live outdoor temperature. Unavailable while the daily profile sets it."""
+
     _attr_name = "External Temperature Override"
     _attr_native_min_value = -30.0
     _attr_native_max_value = 50.0
@@ -133,6 +135,10 @@ class ExternalTempOverride(_BaseNumber):
     def __init__(self, sim, entry):
         super().__init__(sim, entry)
         self._attr_unique_id = f"{entry.entry_id}_ext_temp_override"
+
+    @property
+    def available(self) -> bool:
+        return super().available and not self._sim.outdoor_profile_enabled
 
     @property
     def native_value(self):

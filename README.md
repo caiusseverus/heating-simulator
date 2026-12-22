@@ -13,8 +13,8 @@ A custom integration providing physics-based room thermal models for testing and
 - **Radiator controls** — [custom valve flow curves](docs/configuration.md#valve_curve) and optional [weather, load, or combined flow-temperature compensation](docs/configuration.md#flow-temperature-compensation)
 - **Live overrides** — adjust solar irradiance, outdoor temperature, and manual flow temperature via number entities
 - **Service calls** — `reset_model` to set known initial conditions, `set_weather` to update wind and rain live
-- **State restoration** — room, fabric, and radiator temperatures are restored from the HA state machine on restart
-- **Two control modes** — proportional (0–100% number entity) or PWM (on/off switch)
+- **State restoration** — the full simulator state is saved every 30 seconds and on shutdown, then restored on restart
+- **Two control inputs** — proportional (0–100% number entity) or PWM (on/off switch)
 
 ---
 
@@ -34,7 +34,7 @@ A custom integration providing physics-based room thermal models for testing and
 1. Copy `custom_components/heating_simulator/` into your HA `config/custom_components/`.
 2. Restart Home Assistant.
 3. **Settings → Devices & Services → Add Integration → Heating Simulator**
-4. Step 1: choose name, model type, control mode, temperatures, and update interval.
+4. Step 1: choose name, model type, temperatures, and update interval.
 5. Step 2: model-specific parameters, sensor imperfection, and disturbance options.
 
 To reconfigure without removing the entry: **Settings → Devices & Services → Heating Simulator → Configure**.
@@ -46,7 +46,6 @@ To reconfigure without removing the entry: **Settings → Devices & Services →
 | Setting | What it does |
 |---|---|
 | `model_type` | Choose which thermal model to use |
-| `control_mode` | `linear` (0–100% slider) or `pwm` (on/off switch) |
 | `initial_temperature` | Starting room temperature (°C) |
 | `external_temperature_entity` | Live outdoor sensor (takes priority over fixed value) |
 | `external_temperature_fixed` | Fixed fallback outdoor temperature (°C) |
