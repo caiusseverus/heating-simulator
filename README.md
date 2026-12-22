@@ -16,6 +16,7 @@ A custom integration providing physics-based room thermal models for testing and
 - **State restoration** — the full simulator state is saved every 30 seconds and on shutdown, then restored on restart
 - **Room profiles** — [seven building types and four kinds of heating](docs/room-profiles.md), calculated from published data
 - **Side-by-side comparisons** — a [sidebar page](docs/page.md) that runs thermostats faster than real time
+- **Automated testing** — [Home Assistant actions](docs/agent-guide.md) that let an agent run comparisons and read scores and debug values
 - **Two control inputs** — proportional (0–100% number entity) or PWM (on/off switch)
 
 ---
@@ -65,6 +66,7 @@ For model-specific parameters, calibration, sensor imperfection, and disturbance
 | [docs/entities.md](docs/entities.md) | Full entity reference (sensors, numbers, switches) |
 | [docs/room-profiles.md](docs/room-profiles.md) | Building and heating types, how they were checked, and their limits |
 | [docs/page.md](docs/page.md) | Comparing thermostats from the sidebar |
+| [docs/agent-guide.md](docs/agent-guide.md) | Running comparisons through Home Assistant actions, for agents and scripts |
 | [docs/simrunner.md](docs/simrunner.md) | The same comparisons from the command line |
 | [docs/usage-examples.md](docs/usage-examples.md) | Automation examples, dashboard YAML, testing workflows |
 

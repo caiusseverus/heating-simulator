@@ -299,3 +299,14 @@ Scope: review only; no runtime code changed.
 
 - Recording leaves the samples identical. SmartPI's own debug option shifts its timing by microseconds, which can move an occasional valve step.
 - Tested with SmartPI from the command line and in a browser, including a copied thermostat.
+
+# Actions for agents
+
+- [x] Actions to start, follow, stop and delete comparisons, and to read samples, debug values and logs.
+- [x] Compare another version of an integration from a folder below the configuration folder.
+- [x] Guide for agents, also returned by `get_agent_guide`.
+- [ ] Test through ha-mcp on the owner's Home Assistant, once updated.
+
+## Review
+
+- Every example in the guide was run against a temporary Home Assistant with SmartPI, through its REST API. ha-mcp itself has not been used yet.

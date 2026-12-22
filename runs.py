@@ -32,7 +32,7 @@ from homeassistant.helpers.json import JSONEncoder
 from homeassistant.requirements import RequirementsNotFound, async_process_requirements
 from homeassistant.util import dt as dt_util, ulid as ulid_util
 
-from . import profiles, thermostats
+from . import const, profiles, thermostats
 from .const import (
     CONF_EXT_TEMP_AMPLITUDE,
     CONF_EXT_TEMP_BASE,
@@ -77,13 +77,20 @@ def schedule_events(request: dict[str, Any]) -> list[dict[str, Any]]:
     if warm == cool:
         raise RunError("The warm period must start and end at different times")
     comfort, setback = request["comfort"], request["setback"]
+    if request.get("targets"):
+        changes_at = sorted((item["hour"] * 3600, item["temperature"]) for item in request["targets"])
+        targets = [(0, setback), *changes_at]
+        return _heating_events(targets)
     changes = sorted([(warm, comfort), (cool, setback)])
     # Before the first change of the day, the last one of the day before applies.
     targets = [(0, changes[-1][1])] + [
         (day * _DAY + at, target) for day in range(request["days"]) for at, target in changes
     ]
-    events = [{"at": 0, "action": "climate.set_hvac_mode", "data": {"hvac_mode": "heat"}}]
-    return events + [
+    return _heating_events(targets)
+
+
+def _heating_events(targets: list[tuple[float, float]]) -> list[dict[str, Any]]:
+    return [{"at": 0, "action": "climate.set_hvac_mode", "data": {"hvac_mode": "heat"}}] + [
         {"at": at, "action": "climate.set_temperature", "data": {"temperature": target}} for at, target in targets
     ]
 
@@ -110,7 +117,23 @@ def _room(hass: HomeAssistant, request: dict[str, Any]) -> dict[str, Any]:
         CONF_EXT_TEMP_PROFILE_ENABLED: True,
         CONF_EXT_TEMP_BASE: request["outdoor_mean"],
         CONF_EXT_TEMP_AMPLITUDE: request["outdoor_swing"] / 2,
+        **request.get("room_changes", {}),
     }
+
+
+def _code_folder(hass: HomeAssistant, domain: str, path: str) -> str:
+    """Return the folder of another version of an integration, kept below the configuration folder."""
+    config = Path(hass.config.config_dir).resolve()
+    folder = (config / path).resolve()
+    if not folder.is_relative_to(config):
+        raise RunError(f"{path} is not inside the Home Assistant configuration folder")
+    try:
+        found = json.loads((folder / "manifest.json").read_text())["domain"]
+    except (OSError, ValueError, KeyError) as err:
+        raise RunError(f"No integration found in {path}") from err
+    if found != domain:
+        raise RunError(f"{path} contains {found}, not {domain}")
+    return str(folder)
 
 
 async def build_scenario(hass: HomeAssistant, request: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -119,13 +142,19 @@ async def build_scenario(hass: HomeAssistant, request: dict[str, Any]) -> tuple[
         raise RunError("There must be more days than learning days")
     room = _room(hass, request)
     electric = room.get(CONF_MODEL_TYPE, MODEL_SIMPLE) in (MODEL_SIMPLE, MODEL_R2C2)
-    variants, warnings = {}, []
+    variants = {}
+    known = {value for name, value in vars(const).items() if name.startswith("CONF_")}
+    warnings = [
+        f"Room: “{key}” is not a simulator setting. It has no effect."
+        for key in request.get("room_changes", {}) if key not in known
+    ]
     for wanted in request["thermostats"]:
         name = wanted["name"].strip()
         if not name or name in variants:
             raise RunError("Give each thermostat a different name")
+        changes = wanted.get("changes") or ""
         try:
-            changes = yaml.safe_load(wanted.get("changes") or "") or {}
+            changes = yaml.safe_load(changes) or {} if isinstance(changes, str) else changes
         except yaml.YAMLError as err:
             raise RunError(f"The changed settings of {name} are not valid YAML") from err
         if not isinstance(changes, dict):
@@ -134,6 +163,8 @@ async def build_scenario(hass: HomeAssistant, request: dict[str, Any]) -> tuple[
             copied = await thermostats.prepare(hass, {**wanted, "changes": changes}, electric)
         except thermostats.CopyError as err:
             raise RunError(str(err)) from err
+        for domain, path in wanted.get("code", {}).items():
+            copied.thermostat["integrations"][domain] = await hass.async_add_executor_job(_code_folder, hass, domain, path)
         variants[name] = {"thermostat": copied.thermostat}
         warnings += [
             f"{name}: “{key}” was not among its settings. Check the spelling if it has no effect."
@@ -359,6 +390,9 @@ class RunManager:
         file = self._folder / run_id / "series.json"
         return json.loads(await self._hass.async_add_executor_job(file.read_text))
 
+    def folder(self, run_id: str) -> Path:
+        return self._folder / run_id
+
     def debug_file(self, run_id: str) -> Path | None:
         """Return the debug output of a run, if it has any."""
         run = self._runs.get(run_id)
@@ -394,7 +428,8 @@ REQUEST_SCHEMA = vol.Schema({
         vol.Required("source"): vol.In(["template", "existing"]),
         vol.Required("id"): str,
         vol.Optional("roles"): {str: vol.In([*thermostats.PLACEHOLDERS, thermostats.REMOVE])},
-        vol.Optional("changes"): vol.All(str, vol.Length(max=5000)),
+        vol.Optional("changes"): vol.Any(vol.All(str, vol.Length(max=5000)), dict),
+        vol.Optional("code"): {str: str},
     }], vol.Length(min=1, max=MAX_VARIANTS)),
     vol.Required("comfort"): _TEMPERATURE,
     vol.Required("setback"): _TEMPERATURE,
@@ -407,6 +442,11 @@ REQUEST_SCHEMA = vol.Schema({
     vol.Required("repeats"): vol.All(int, vol.Range(min=1, max=10)),
     vol.Required("jobs"): vol.All(int, vol.Range(min=1, max=32)),
     vol.Optional("debug", default=False): bool,
+    # Only the actions offer these. Targets replace the daily schedule.
+    vol.Optional("targets"): vol.All([{
+        vol.Required("hour"): vol.All(vol.Coerce(float), vol.Range(min=0)), vol.Required("temperature"): _TEMPERATURE,
+    }], vol.Length(min=1, max=1000)),
+    vol.Optional("room_changes"): dict,
 })
 
 
@@ -414,12 +454,13 @@ def _manager(hass: HomeAssistant) -> RunManager:
     return hass.data[DATA_RUNS]
 
 
-@websocket_api.require_admin
-@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/runs/options"})
-@websocket_api.async_response
-async def _ws_options(hass, connection, msg) -> None:
-    """Return everything the form offers."""
-    connection.send_result(msg["id"], {
+def default_jobs() -> int:
+    return max(1, min(2, (os.cpu_count() or 1) // 2))
+
+
+async def available(hass: HomeAssistant) -> dict[str, Any]:
+    """Return everything a comparison can be made from."""
+    return {
         "buildings": [
             {"id": key, "name": item.name, "description": item.description}
             for key, item in profiles.BUILDINGS.items()
@@ -436,7 +477,14 @@ async def _ws_options(hass, connection, msg) -> None:
         "existing": thermostats.existing(hass),
         "processors": os.cpu_count() or 1,
         "max_thermostats": MAX_VARIANTS,
-    })
+    }
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/runs/options"})
+@websocket_api.async_response
+async def _ws_options(hass, connection, msg) -> None:
+    connection.send_result(msg["id"], await available(hass))
 
 
 @websocket_api.require_admin
@@ -531,6 +579,9 @@ async def async_setup_page(hass: HomeAssistant) -> None:
 
     manager = hass.data[DATA_RUNS] = RunManager(hass)
     await manager.async_load()
+    from .actions import async_register_actions  # noqa: PLC0415 - it imports this module
+
+    async_register_actions(hass)
     script = _FRONTEND / "panel.js"
     version = int((await hass.async_add_executor_job(script.stat)).st_mtime)
     url = f"/{DOMAIN}_static"
@@ -553,6 +604,10 @@ async def async_remove_page(hass: HomeAssistant) -> None:
     if manager is None:
         return
     from homeassistant.components import frontend  # noqa: PLC0415
+
+    from .actions import async_remove_actions  # noqa: PLC0415
+
+    async_remove_actions(hass)
 
     frontend.async_remove_panel(hass, PANEL_URL)
     await manager.async_cancel()

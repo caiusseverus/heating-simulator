@@ -160,6 +160,9 @@ async def _is_installed(hass: HomeAssistant, domain: str) -> bool:
     return True
 
 
+TEMPLATES = ("generic", "tpi", "smartpi")
+
+
 async def templates(hass: HomeAssistant) -> list[dict[str, Any]]:
     """List thermostats with default settings, for the integrations installed here."""
     found = [{"id": "generic", "name": "Generic thermostat, ±0.3 °C", "integration": "generic_thermostat"}]
@@ -187,7 +190,7 @@ async def _from_template(hass: HomeAssistant, key: str, electric: bool) -> tuple
                 "ac_mode": False, "cold_tolerance": 0.3, "hot_tolerance": 0.3,
             },
         }], SWITCH
-    if key not in ("tpi", "smartpi"):
+    if key not in TEMPLATES:
         raise CopyError("That thermostat no longer exists")
     role = SWITCH if electric else VALVE
     data = {

@@ -100,6 +100,67 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(message), self.assertRaisesRegex(self.runs.RunError, message):
                 await self.runs.build_scenario(self.hass, {**REQUEST, **change})
 
+    async def test_actions_run_a_comparison_and_explain_it(self):
+        from homeassistant.exceptions import ServiceValidationError
+        from homeassistant.util.yaml import load_yaml
+
+        actions = importlib.import_module("custom_components.heating_simulator.actions")
+        self.hass.data[self.runs.DATA_RUNS] = self.runs.RunManager(self.hass)
+        actions.async_register_actions(self.hass)
+        self.addCleanup(actions.async_remove_actions, self.hass)
+        self.add_generic()
+
+        async def call(name, **data):
+            return await self.hass.services.async_call(
+                "heating_simulator", name, data, blocking=True, return_response=True
+            )
+
+        described = load_yaml(str(REPO / "services.yaml"))
+        self.assertLessEqual(set(actions.ACTIONS), set(described))
+        for name in actions.ACTIONS:
+            schema = self.hass.services.async_services()["heating_simulator"][name].schema.schema
+            self.assertEqual({str(key) for key in schema}, set(described[name].get("fields", {})), name)
+        self.assertIn("start_comparison", (await call("get_agent_guide"))["guide"])
+        self.assertIn("flat", [item["id"] for item in (await call("get_options"))["buildings"]])
+
+        for data, message in (
+            ({"thermostats": [{"use": "nothing"}]}, "No thermostats match"),
+            ({"thermostats": [{"use": "generic"}], "days": 99}, "Invalid request"),
+            ({"thermostats": [{"use": "generic", "code": {"generic_thermostat": "../.."}}]}, "not inside"),
+        ):
+            with self.subTest(message), self.assertRaisesRegex(ServiceValidationError, message):
+                await call("start_comparison", **data)
+
+        started = await call(
+            "start_comparison", days=1, learning_days=0, repeats=1, debug=True, building="flat",
+            targets=[{"hour": 6, "temperature": 20.5}], room_changes={"sensor_noise_std_dev": 0.02, "wrong": 1},
+            thermostats=[{"use": "generic", "name": "A"}, {"use": "Lounge", "name": "B", "changes": {"cold_tolerance": 0.1}}],
+        )
+        self.assertEqual(len(started["warnings"]), 1)
+        with self.assertRaisesRegex(ServiceValidationError, "still running"):
+            await call("get_samples", thermostat="A")
+        for _ in range(3):
+            result = await call("get_comparison", run_id=started["run_id"], wait=30)
+            if result["status"] != "running":
+                break
+        self.assertEqual(result["status"], "done", result["error"])
+        self.assertEqual(set(result["scores"]), {"A", "B"})
+
+        samples = await call("get_samples", thermostat="B", from_hour=5, to_hour=7, max_rows=5)
+        self.assertEqual((samples["rows_found"], samples["rows_returned"]), (121, 5))
+        self.assertEqual([samples["rows"][0][:2], samples["rows"][-1][:2]], [[5.0, 18.0], [7.0, 20.5]])
+        listed = await call("get_debug_values", thermostat="B")
+        self.assertEqual(listed["last_values"]["temperature"], 20.5)
+        values = await call(
+            "get_debug_values", thermostat="B", fields=["temperature", "missing"], only_changes=True
+        )
+        self.assertEqual([row[1] for row in values["rows"]][-2:], [18.0, 20.5])
+        self.assertEqual(values["fields_without_values"], ["missing"])
+        log = await call("search_debug_log", thermostat="B", pattern="turning on", max_rows=2)
+        self.assertEqual(log["lines_returned"], 2)
+        with self.assertRaisesRegex(ServiceValidationError, "Choose from: A, B"):
+            await call("get_samples", thermostat="C")
+
     async def _finish(self, manager):
         await asyncio.wait_for(asyncio.shield(manager._task), 90)
 

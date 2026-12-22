@@ -106,3 +106,280 @@ set_weather:
           max: 1
           step: 0.05
           unit_of_measurement: ""
+
+# Comparisons. Agents: call get_agent_guide first.
+get_agent_guide:
+  name: Get the agent guide
+  description: Return the guide to testing thermostats with these actions. Read this first.
+
+get_options:
+  name: Get comparison options
+  description: List building and heating types, simulated rooms, default thermostats, thermostats that can be copied, and the default values.
+
+start_comparison:
+  name: Start a comparison
+  description: >
+    Compare up to six thermostats, or settings of one, in a simulated room, much
+    faster than real time. Runs in separate processes and never controls real
+    devices. Returns a run_id at once; read the results with get_comparison.
+  fields:
+    thermostats:
+      description: A list. Each has `use` (generic, tpi, smartpi, or the entity ID or name of a thermostat to copy), and may have `name`, `changes` (settings), `roles` and `code` (folders of other versions of its integrations).
+      required: true
+      example: '[{"use": "smartpi", "name": "Default"}, {"use": "smartpi", "name": "Deadband 0.1", "changes": {"smart_pi_deadband": 0.1}}]'
+      selector:
+        object:
+    name:
+      description: A name for the comparison.
+      required: false
+      selector:
+        text:
+    building:
+      description: Building type from get_options. Default filled_cavity_semi.
+      required: false
+      example: flat
+      selector:
+        text:
+    heating:
+      description: Heating type from get_options. Default boiler_radiator.
+      required: false
+      example: underfloor
+      selector:
+        text:
+    room:
+      description: Name of a simulated room to copy, in place of building and heating.
+      required: false
+      selector:
+        text:
+    room_changes:
+      description: Simulator settings to change in the room, such as sensor noise.
+      required: false
+      example: '{"sensor_noise_std_dev": 0.05}'
+      selector:
+        object:
+    comfort:
+      description: Warm target in °C. Default 21.
+      required: false
+      selector:
+        number: {min: 5, max: 30, step: 0.1, mode: box}
+    setback:
+      description: Reduced target in °C, and the starting temperature. Default 18.
+      required: false
+      selector:
+        number: {min: 5, max: 30, step: 0.1, mode: box}
+    warm_from:
+      description: Start of the warm period. Default 06:30.
+      required: false
+      selector:
+        text:
+    warm_until:
+      description: End of the warm period. Default 22:00.
+      required: false
+      selector:
+        text:
+    targets:
+      description: Target changes in place of the daily schedule, each with `hour` and `temperature`.
+      required: false
+      example: '[{"hour": 6, "temperature": 20}, {"hour": 12, "temperature": 20.5}]'
+      selector:
+        object:
+    outdoor_mean:
+      description: Average outdoor temperature in °C. Default 5.
+      required: false
+      selector:
+        number: {min: -30, max: 25, step: 0.5, mode: box}
+    outdoor_swing:
+      description: Difference between day and night in °C. Default 6.
+      required: false
+      selector:
+        number: {min: 0.5, max: 30, step: 0.5, mode: box}
+    days:
+      description: Simulated days. Default 3.
+      required: false
+      selector:
+        number: {min: 1, max: 31, step: 1, mode: box}
+    learning_days:
+      description: Days left out of the scores. Default 1.
+      required: false
+      selector:
+        number: {min: 0, max: 30, step: 1, mode: box}
+    repeats:
+      description: Runs of each thermostat, with different sensor noise and timing. Default 3.
+      required: false
+      selector:
+        number: {min: 1, max: 10, step: 1, mode: box}
+    jobs:
+      description: Runs at once, each using about 250 MB of memory.
+      required: false
+      selector:
+        number: {min: 1, max: 32, step: 1, mode: box}
+    debug:
+      description: Record every state and the debug log. Needed by get_debug_values and search_debug_log. Default false.
+      required: false
+      selector:
+        boolean:
+
+get_comparison:
+  name: Get a comparison
+  description: Return the status, progress, warnings and scores of a comparison.
+  fields:
+    run_id:
+      description: Which comparison. The newest if left out.
+      required: false
+      selector:
+        text:
+    wait:
+      description: Wait up to this many seconds for it to finish. Default 0, at most 50.
+      required: false
+      selector:
+        number: {min: 0, max: 50, step: 1, mode: box}
+
+list_comparisons:
+  name: List comparisons
+  description: List stored comparisons, newest first.
+
+stop_comparison:
+  name: Stop the comparison
+  description: Stop the comparison that is running.
+
+delete_comparison:
+  name: Delete a comparison
+  description: Delete a stored comparison and its files.
+  fields:
+    run_id:
+      description: Which comparison.
+      required: true
+      selector:
+        text:
+
+get_samples:
+  name: Get samples
+  description: Return the target, room temperature, actuator and energy over time for one thermostat.
+  fields:
+    run_id:
+      description: Which comparison. The newest if left out.
+      required: false
+      selector:
+        text:
+    thermostat:
+      description: Its name in the comparison.
+      required: true
+      example: SmartPI
+      selector:
+        text:
+    repeat:
+      description: Which repeat, from 1. Default 1.
+      required: false
+      selector:
+        number: {min: 1, max: 10, step: 1, mode: box}
+    from_hour:
+      description: Start of the period, in simulated hours. Default 0.
+      required: false
+      selector:
+        number: {min: 0, max: 744, step: 0.01, mode: box}
+    to_hour:
+      description: End of the period, in simulated hours. Default the end of the run.
+      required: false
+      selector:
+        number: {min: 0, max: 744, step: 0.01, mode: box}
+    max_rows:
+      description: Most rows or lines to return, up to 1000. Default 100.
+      required: false
+      selector:
+        number: {min: 1, max: 1000, step: 1, mode: box}
+
+get_debug_values:
+  name: Get debug values
+  description: >
+    Return chosen debug values over time for one thermostat, such as SmartPI's
+    diagnostics. Without fields, lists every field with its last value.
+  fields:
+    run_id:
+      description: Which comparison. The newest if left out.
+      required: false
+      selector:
+        text:
+    thermostat:
+      description: Its name in the comparison.
+      required: true
+      example: SmartPI
+      selector:
+        text:
+    repeat:
+      description: Which repeat, from 1. Default 1.
+      required: false
+      selector:
+        number: {min: 1, max: 10, step: 1, mode: box}
+    from_hour:
+      description: Start of the period, in simulated hours. Default 0.
+      required: false
+      selector:
+        number: {min: 0, max: 744, step: 0.01, mode: box}
+    to_hour:
+      description: End of the period, in simulated hours. Default the end of the run.
+      required: false
+      selector:
+        number: {min: 0, max: 744, step: 0.01, mode: box}
+    max_rows:
+      description: Most rows or lines to return, up to 1000. Default 100.
+      required: false
+      selector:
+        number: {min: 1, max: 1000, step: 1, mode: box}
+    fields:
+      description: Names of the values to return.
+      required: false
+      example: '["debug.u_ff", "debug.u_pi", "debug.learn_last_reason"]'
+      selector:
+        object:
+    only_changes:
+      description: Return only rows where a chosen value changed. Default false.
+      required: false
+      selector:
+        boolean:
+    entity_id:
+      description: Entity to read, inside the simulation. By default SmartPI's diagnostics, or else the thermostat.
+      required: false
+      selector:
+        text:
+
+search_debug_log:
+  name: Search the debug log
+  description: Return lines of the thermostat's debug log that match a pattern.
+  fields:
+    run_id:
+      description: Which comparison. The newest if left out.
+      required: false
+      selector:
+        text:
+    thermostat:
+      description: Its name in the comparison.
+      required: true
+      example: SmartPI
+      selector:
+        text:
+    repeat:
+      description: Which repeat, from 1. Default 1.
+      required: false
+      selector:
+        number: {min: 1, max: 10, step: 1, mode: box}
+    from_hour:
+      description: Start of the period, in simulated hours. Default 0.
+      required: false
+      selector:
+        number: {min: 0, max: 744, step: 0.01, mode: box}
+    to_hour:
+      description: End of the period, in simulated hours. Default the end of the run.
+      required: false
+      selector:
+        number: {min: 0, max: 744, step: 0.01, mode: box}
+    max_rows:
+      description: Most rows or lines to return, up to 1000. Default 100.
+      required: false
+      selector:
+        number: {min: 1, max: 1000, step: 1, mode: box}
+    pattern:
+      description: Regular expression, ignoring case.
+      required: true
+      example: 'smartpi.*(calibration|deadtime)'
+      selector:
+        text:
