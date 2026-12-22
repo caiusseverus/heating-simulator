@@ -78,6 +78,7 @@ For model-specific parameters, calibration, sensor imperfection, and disturbance
 
 | Document | Contents |
 |---|---|
+| [docs/whats-new.md](docs/whats-new.md) | Summary of recent changes and new features |
 | [docs/models.md](docs/models.md) | Mathematical models, equations, sizing guidance, behavioural calibration |
 | [docs/configuration.md](docs/configuration.md) | All configuration parameters with descriptions and recommended values |
 | [docs/entities.md](docs/entities.md) | Full entity reference (sensors, numbers, switches, simulated TRV) |
