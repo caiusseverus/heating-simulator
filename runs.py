@@ -166,6 +166,8 @@ async def build_scenario(hass: HomeAssistant, request: dict[str, Any]) -> tuple[
         for domain, path in wanted.get("code", {}).items():
             copied.thermostat["integrations"][domain] = await hass.async_add_executor_job(_code_folder, hass, domain, path)
         variants[name] = {"thermostat": copied.thermostat}
+        if copied.needs_trv:
+            variants[name]["room"] = {const.CONF_SIMULATE_TRV: True}
         warnings += [
             f"{name}: “{key}” was not among its settings. Check the spelling if it has no effect."
             for key in copied.unknown_settings

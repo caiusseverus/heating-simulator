@@ -38,7 +38,7 @@ Where `run_id` is optional, leaving it out means the newest run.
 ```
 
 2. Read `warnings` in the answer. A setting it does not recognise may be misspelt, or one the thermostat has never stored. Check that it had an effect.
-3. Call `get_comparison` with `{"wait": 45}` until `status` is no longer `running`. It ends as `done`, `failed` or `cancelled`. Only one comparison runs at a time. If a longer wait times out in your client, use a shorter one.
+3. Call `get_comparison` with `{"wait": 20}` until `status` is no longer `running`. It ends as `done`, `failed` or `cancelled`. Only one comparison runs at a time. ha-mcp gives up on much longer waits, but the comparison continues.
 4. Compare `scores`. If they differ by more than chance, use the debug values to find out why.
 
 ## Choosing thermostats
@@ -51,7 +51,7 @@ Where `run_id` is optional, leaving it out means the newest run.
 
 `changes` applies a setting wherever the thermostat keeps it. To change it in one integration only, nest it: `{"vtherm_smartpi": {"smart_pi_deadband": 0.1}}`.
 
-For a copied thermostat, `get_options` shows the role chosen for each entity: `room`, `outdoor`, `switch`, `valve` or `remove`. Correct one with `"roles": {"sensor.example": "outdoor"}`.
+For a copied thermostat, `get_options` shows the role chosen for each entity: `room`, `outdoor`, `switch`, `valve`, `trv`, `trv_opening`, `trv_closing` or `remove`. Correct one with `"roles": {"sensor.example": "outdoor"}`.
 
 ## Comparing code versions
 
@@ -106,23 +106,22 @@ Start the comparison with `debug: true`. Allow about 4 MB of storage per simulat
 
 ```json
 {"thermostat": "Default", "from_hour": 30, "to_hour": 33, "max_rows": 60,
- "fields": ["temperature.error", "debug.u_ff", "debug.u_pi", "debug.on_percent", "debug.i_mode"]}
+ "fields": ["live.temperature.error", "live.power.ff_percent", "live.power.pi_percent", "live.power.command_percent"]}
 ```
 
-4. For values that change rarely, add `"only_changes": true`: `{"thermostat": "Default", "fields": ["control.phase", "governance.regime"], "only_changes": true}`.
+4. For values that change rarely, add `"only_changes": true`: `{"thermostat": "Default", "fields": ["live.control.phase", "live.governance.regime"], "only_changes": true}`.
 5. For messages: `search_debug_log` with `{"thermostat": "Default", "pattern": "vtherm_smartpi.*learn", "from_hour": 30, "to_hour": 33}`. Each line has the time, level, module and message, in that order.
 
 If `rows_found` is more than `rows_returned`, rows were left out at even spacing. Shorten the period to see them all. `search_debug_log` returns the first matches instead.
 
-Useful SmartPI fields:
+SmartPI's field names depend on its version. If a name has no values, `fields_without_values` lists similar ones. Useful fields:
 
-| Question | Fields |
-|---|---|
-| Which mode was it in? | `control.phase`, `governance.regime` |
-| What made up the output? | `debug.u_ff`, `debug.u_pi`, `debug.on_percent`, `debug.sat` |
-| What was the integral doing? | `debug.integral_error`, `debug.i_mode`, `debug.integral_guard_source` |
-| What did it learn, and why not? | `model.a`, `model.b`, `debug.tau_min`, `debug.tau_reliable`, `debug.learn_last_reason` |
-| How did it approach a new target? | `setpoint.filtered_setpoint`, `setpoint.landing_active`, `setpoint.landing_reason` |
+| Question | With `schema_version` 2 | Older versions |
+|---|---|---|
+| Which mode was it in? | `live.control.phase`, `live.governance.regime` | `control.phase`, `governance.regime` |
+| What made up the output? | `live.power.ff_percent`, `live.power.p_percent`, `live.power.i_percent`, `live.power.command_percent` | `debug.u_ff`, `debug.u_pi`, `debug.on_percent` |
+| What was the integral doing? | `live.temperature.integral_error`, `live.temperature.integral_mode` | `debug.integral_error`, `debug.i_mode` |
+| What did it learn, and why not? | `live.model.a`, `live.model.b`, `live.model.tau_min`, `live.learning.last_reason` | `model.a`, `model.b`, `debug.tau_min`, `debug.learn_last_reason` |
 
 Hours count from the start of the run, at midnight. `room_true` is the real room temperature; `room_sensor` is what the thermostat saw.
 
@@ -130,6 +129,6 @@ Hours count from the start of the run, at midnight. `room_true` is the real room
 
 - Results are for a modelled room. Confirm an important finding on a real one.
 - Window, motion, power, presence and central boiler features are switched off in copies.
-- Thermostats that control another thermostat (`over_climate`) cannot be tested.
+- A Versatile Thermostat of type `over_climate` can be copied only if it sets the valve directly (`auto_regulation_valve`, as for a Sonoff TRVZB). It gets a simulated TRV: the `actuator` column is the real valve position, and several TRVs in a room become one. The TRV reads the true room temperature, without the warmth a real one picks up from its radiator.
 - A run can use much of a small computer. Prefer fewer, well-chosen runs, and keep `jobs` at its default unless the owner agrees.
 - The newest 30 comparisons are kept. Delete only those you started.

@@ -115,6 +115,34 @@ class RunTests(unittest.TestCase):
         stored = 1_500_000 * (float(samples[-1]["room_true"]) - float(samples[0]["room_true"])) / 3.6e6
         self.assertAlmostEqual(summaries[0]["energy_kwh"], 50 * (mean_room - 5) * 24 / 1000 + stored, delta=0.1)
 
+    def test_a_trv_heats_to_its_own_target_with_its_opening_degree(self):
+        scenario = """
+base: {folder}/generic_thermostat.yaml
+duration: 12h
+room: {{simulate_trv: true}}
+thermostat: {{actuator: "{{room:power_input}}"}}
+events:
+  - {{at: 0, action: number.set_value, data: {{entity_id: "{{room:trv_opening}}", value: 60}}}}
+  - {{at: 0, action: climate.set_temperature, data: {{entity_id: "{{room:trv}}", temperature: 19, hvac_mode: heat}}}}
+  - {{at: 11h, action: climate.turn_off, data: {{entity_id: "{{room:trv}}"}}}}
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "trv.yaml")
+            path.write_text(scenario.format(folder=ROOT / "simrunner" / "scenarios"))
+            done = subprocess.run(
+                [sys.executable, "-m", "simrunner", str(path), "--csv", f"{folder}/trv.csv"],
+                cwd=ROOT, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+            with Path(folder, "trv.csv").open() as file:
+                samples = list(csv.DictReader(file))
+        self.assertNotIn("Error", done.stderr)
+        self.assertEqual({float(row["actuator"]) for row in samples}, {0.0, 60.0})
+        settled = [float(row["room_true"]) for row in samples[360:660]]
+        self.assertGreater(min(settled), 18.75)
+        self.assertLess(max(settled), 19.05)
+        self.assertEqual({float(row["actuator"]) for row in samples[661:]}, {0.0})
+
     def test_comparison_matches_single_runs_and_reports_failures(self):
         scenario = """
 base: {folder}/generic_thermostat.yaml

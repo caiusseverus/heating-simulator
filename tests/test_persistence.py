@@ -45,6 +45,7 @@ def make_simulator(config=None, *, stored=None, now=0.0):
         initial_solar=sim.config["solar_irradiance_fixed"],
     )
     sim.compensation = None
+    sim.trv = None
     sim._pwm_on = False
     sim._sim_time_s = now
     sim._save_pending = False

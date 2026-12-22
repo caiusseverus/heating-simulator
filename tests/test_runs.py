@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
@@ -52,6 +53,7 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.hass.async_stop, force=True)
 
     def add_generic(self):
+        from homeassistant.helpers import entity_registry as er
         from types import MappingProxyType
         from homeassistant.config_entries import SOURCE_USER, ConfigEntry
 
@@ -62,6 +64,7 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
                      "cold_tolerance": 0.5, "hot_tolerance": 0.2, "ac_mode": False},
         )
         self.hass.config_entries._entries[entry.entry_id] = entry
+        er.async_get(self.hass).async_get_or_create("climate", "generic_thermostat", "lounge", config_entry=entry)
         self.hass.states.async_set("sensor.lounge", "20", {"device_class": "temperature"})
         return entry
 
@@ -90,6 +93,59 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([entries[0]["data"]["deadband"], entries[0]["options"]["deadband"]], [9, 9])
         self.assertEqual(entries[1]["data"], {"deadband": 9, "cycle_min": 5})
 
+    async def test_only_the_plugin_with_the_algorithm_is_copied(self):
+        thermostats = importlib.import_module("custom_components.heating_simulator.thermostats")
+        original = self.add_generic()
+
+        def add(entry_id, domain, **data):
+            entry = copy.copy(original)
+            for key, value in {"entry_id": entry_id, "domain": domain, "data": data, "options": {}}.items():
+                object.__setattr__(entry, key, value)
+            self.hass.config_entries._entries[entry_id] = entry
+            return entry
+
+        thermostat = add("vt", "versatile_thermostat", proportional_function="smartpi")
+        add("smartpi", "vtherm_smartpi")
+        add("other", "vtherm_smartpi", target_vtherm_unique_id="another thermostat")
+        add("dashboard", "vtherm_dashboard")
+        self.assertEqual([entry.entry_id for entry in thermostats._companions(self.hass, thermostat)], ["smartpi"])
+
+    def add_over_climate(self, **changes):
+        """Two TRVs in one room, as Versatile Thermostat stores them."""
+        entry = copy.copy(self.add_generic())
+        data = {
+            "name": "Dining", "thermostat_type": "thermostat_over_climate", "proportional_function": "smartpi",
+            "auto_regulation_mode": "auto_regulation_valve", "temperature_sensor_entity_id": "sensor.lounge",
+            "last_seen_temperature_sensor_entity_id": "sensor.lounge_seen",
+            "underlying_entity_ids": ["climate.trv_a", "climate.trv_b"],
+            "opening_degree_entity_ids": ["number.a_open", "number.b_open"],
+            "closing_degree_entity_ids": ["number.a_close", "number.b_close"],
+            "sync_device_internal_temp": True, "sync_entity_ids": ["number.a_temp", "number.b_temp"], **changes,
+        }
+        values = {"entry_id": "dining", "domain": "versatile_thermostat", "title": "Dining", "data": data, "options": {}}
+        for key, value in values.items():
+            object.__setattr__(entry, key, value)
+        self.hass.config_entries._entries["dining"] = entry
+        return entry
+
+    async def test_a_thermostat_that_sets_a_trv_valve_gets_a_simulated_trv(self):
+        thermostats = importlib.import_module("custom_components.heating_simulator.thermostats")
+        with unittest.mock.patch.object(thermostats, "_custom_folders", return_value={}):
+            self.add_over_climate()
+            copied = await thermostats.prepare(self.hass, {"source": "existing", "id": "dining"}, False)
+            data = copied.thermostat["entries"][-1]["data"]
+            self.assertTrue(copied.needs_trv)
+            self.assertEqual(copied.thermostat["actuator"], "{room:power_input}")
+            self.assertEqual(data["underlying_entity_ids"], ["{room:trv}"])
+            self.assertEqual(data["opening_degree_entity_ids"], ["{room:trv_opening}"])
+            self.assertEqual(data["closing_degree_entity_ids"], ["{room:trv_closing}"])
+            self.assertEqual((data["sync_entity_ids"], data["sync_device_internal_temp"]), ([], False))
+            self.assertNotIn("last_seen_temperature_sensor_entity_id", data)
+
+            self.add_over_climate(auto_regulation_mode="auto_regulation_medium")
+            with self.assertRaisesRegex(thermostats.CopyError, "does not set its valve directly"):
+                await thermostats.prepare(self.hass, {"source": "existing", "id": "dining"}, False)
+
     async def test_impossible_requests_are_explained(self):
         for change, message in (
             ({"learning_days": 1}, "more days"), ({"warm_until": "06:30"}, "different times"),
@@ -108,7 +164,12 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
         self.hass.data[self.runs.DATA_RUNS] = self.runs.RunManager(self.hass)
         actions.async_register_actions(self.hass)
         self.addCleanup(actions.async_remove_actions, self.hass)
-        self.add_generic()
+        lounge = self.add_generic()
+        # Settings of a plugin, named after the thermostat they are for.
+        plugin = copy.copy(lounge)
+        for key, value in {"entry_id": "plugin", "domain": "vtherm_smartpi"}.items():
+            object.__setattr__(plugin, key, value)
+        self.hass.config_entries._entries["plugin"] = plugin
 
         async def call(name, **data):
             return await self.hass.services.async_call(
@@ -152,10 +213,10 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
         listed = await call("get_debug_values", thermostat="B")
         self.assertEqual(listed["last_values"]["temperature"], 20.5)
         values = await call(
-            "get_debug_values", thermostat="B", fields=["temperature", "missing"], only_changes=True
+            "get_debug_values", thermostat="B", fields=["temperature", "missing", "old.temperature"], only_changes=True
         )
         self.assertEqual([row[1] for row in values["rows"]][-2:], [18.0, 20.5])
-        self.assertEqual(values["fields_without_values"], ["missing"])
+        self.assertEqual(values["fields_without_values"], {"missing": [], "old.temperature": ["temperature"]})
         log = await call("search_debug_log", thermostat="B", pattern="turning on", max_rows=2)
         self.assertEqual(log["lines_returned"], 2)
         with self.assertRaisesRegex(ServiceValidationError, "Choose from: A, B"):

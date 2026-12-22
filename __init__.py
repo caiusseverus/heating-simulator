@@ -30,6 +30,7 @@ from .const import (
     CONF_EXTERNAL_TEMP,
     CONF_EXTERNAL_TEMP_FIXED,
     CONF_UPDATE_INTERVAL,
+    CONF_SIMULATE_TRV,
     # simple
     CONF_HEATER_POWER,
     CONF_HEAT_LOSS_COEFF,
@@ -124,10 +125,11 @@ from .thermal_model import (
 )
 from .disturbances import ExternalTempProfile, OccupancyProfile, WeatherProfile
 from .compensation import CompensationResult, FlowCompensation
+from .trv import Trv
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.SENSOR, Platform.NUMBER, Platform.SWITCH]
+PLATFORMS = [Platform.SENSOR, Platform.NUMBER, Platform.SWITCH, Platform.CLIMATE]
 _STORAGE_VERSION = 1
 _SAVE_DELAY_SECONDS = 30
 
@@ -348,6 +350,7 @@ class HeatingSimulator:
             else None
         )
         self.compensation_result: CompensationResult | None = None
+        self.trv = Trv() if config.get(CONF_SIMULATE_TRV) else None
         self._manual_flow_temperature = getattr(self.model, "flow_temperature", None)
         self._next_compensation_time: float | None = None
         self._unsub_compensation = None
@@ -696,6 +699,8 @@ class HeatingSimulator:
 
     async def _async_tick(self, now) -> None:
         self._advance_to()
+        if self.trv is not None:
+            self._move_trv_valve()
         self._notify_listeners()
         self._schedule_state_save()
 
@@ -870,6 +875,21 @@ class HeatingSimulator:
         self.model.set_power_fraction(1.0 if on else 0.0)
         self._notify_control_listeners()
         self._schedule_state_save()
+
+    def update_trv(self, **changes: Any) -> None:
+        """Change the TRV's settings, and move its valve if they call for that."""
+        self._advance_to()
+        for name, value in changes.items():
+            setattr(self.trv, name, value)
+        if not self._move_trv_valve():
+            self._notify_control_listeners()
+
+    def _move_trv_valve(self) -> bool:
+        position = self.trv.position(self.model.temperature)
+        if abs(position - self.power_percent) < 1e-6:
+            return False
+        self.set_linear_power(position)
+        return True
 
     @property
     def pwm_on(self) -> bool:

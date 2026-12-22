@@ -88,6 +88,15 @@ room:
   heating: boiler_radiator
 ```
 
+
+### Simulated TRV
+
+With `simulate_trv: true` in `room`, the room gets a radiator valve with its own thermostat, like a Sonoff TRVZB: `{room:trv}` (climate), `{room:trv_opening}` and `{room:trv_closing}` (numbers). Use them for a Versatile Thermostat of type `over_climate` with direct valve control, and `{room:power_input}`, the resulting valve position, as the actuator.
+
+The opening degree applies while the TRV calls for heat: from 0.2 °C below its target until it reaches it. The closing degree applies otherwise, and when the TRV is off. It counts from the open end, so 100% is shut. Versatile Thermostat sends both, adding up to 100%, so the valve stays where it was put whatever the TRV wants. Without a closing degree, the valve shuts whenever the TRV is satisfied.
+
+The TRV reads the true room temperature. A real one is warmed by its radiator, and delays commands to save its battery.
+
 ## Results
 
 Scores use the true room temperature, not the sensor reading.
@@ -119,7 +128,8 @@ import pandas as pd
 states = pd.read_json("states.jsonl.gz", lines=True)
 rows = states[states.entity_id.str.endswith("_smartpi_diagnostics")]
 diagnostics = pd.json_normalize(rows.attributes.tolist()).set_index(rows.elapsed_s / 3600)
-diagnostics[["debug.u_ff", "debug.u_pi", "debug.on_percent"]].plot()
+print(*diagnostics.columns)  # names depend on the SmartPI version
+diagnostics[["live.power.ff_percent", "live.power.pi_percent", "live.power.command_percent"]].plot()
 ```
 
 To search the log: `zgrep "SmartPI" log.txt.gz`.

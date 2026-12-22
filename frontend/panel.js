@@ -11,6 +11,9 @@ const ROLES = {
   outdoor: "Simulated outdoor temperature",
   switch: "Simulated heater, on or off",
   valve: "Simulated valve or heater level",
+  trv: "Simulated TRV",
+  trv_opening: "Simulated TRV, opening degree",
+  trv_closing: "Simulated TRV, closing degree",
   remove: "Leave out",
 };
 const SCORES = [

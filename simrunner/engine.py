@@ -52,7 +52,11 @@ def _resolve(hass: HomeAssistant, value: Any) -> Any:
 
 
 def _only_climate(hass: HomeAssistant) -> str:
-    entities = hass.states.async_entity_ids("climate")
+    registry = er.async_get(hass)
+    entities = [
+        entity for entity in hass.states.async_entity_ids("climate")
+        if not (known := registry.async_get(entity)) or known.config_entry_id != ROOM_ID  # the room can have a TRV
+    ]
     if not entities:
         raise ScenarioError("The thermostat did not start with these settings. Check their names and values")
     if len(entities) != 1:

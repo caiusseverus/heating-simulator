@@ -24,10 +24,10 @@ from homeassistant.helpers.service import async_register_admin_service
 
 from .const import DOMAIN
 from .runs import DATA_RUNS, REQUEST_SCHEMA, RunError, RunManager, available, default_jobs
-from .thermostats import TEMPLATES
+from .thermostats import TEMPLATES, existing
 
 _GUIDE = Path(__file__).parent / "docs" / "agent-guide.md"
-_MAX_WAIT = 50  # s, below the time after which clients give up on an answer
+_MAX_WAIT = 50  # s. ha-mcp gives up on an answer sooner than this.
 _MAX_ROWS = 1000
 
 # Defaults for what the page asks for, so that a short request is enough.
@@ -93,10 +93,8 @@ def _thermostat(hass: HomeAssistant, use: str) -> dict[str, str]:
         if entity.config_entry_id is None:
             raise RunError(f"{use} was not set up in the user interface, so it cannot be copied")
         return {"source": "existing", "id": entity.config_entry_id}
-    matches = [
-        entry.entry_id for entry in hass.config_entries.async_entries()
-        if entry.domain != DOMAIN and use in (entry.entry_id, entry.title)
-    ]
+    # Only thermostats: a plugin's settings for one can have the same name.
+    matches = [item["id"] for item in existing(hass) if use in (item["id"], item["name"])]
     if len(matches) != 1:
         raise RunError(f"{len(matches) or 'No'} thermostats match {use!r}. See get_options")
     return {"source": "existing", "id": matches[0]}
@@ -221,7 +219,13 @@ def read_debug(archive: Path, number: int, data: dict[str, Any]) -> dict[str, An
     found = rows.get(name, [])
     unknown = [field for index, field in enumerate(fields, 1) if all(row[index] is None for row in found)]
     result = {"entity_id": name, **_table(["hour", *fields], found, data["max_rows"])}
-    return {**result, "fields_without_values": unknown} if unknown else result
+    if unknown:
+        # Names differ between versions of an integration, usually in the first part.
+        result["fields_without_values"] = {
+            field: [name for name in known if name.split(".")[-1] == field.split(".")[-1] and name != field][:5]
+            for field in unknown
+        }
+    return result
 
 
 def _is_main(entity_id: str) -> bool:
@@ -265,7 +269,13 @@ def async_register_actions(hass: HomeAssistant) -> None:
         return {"guide": await hass.async_add_executor_job(_GUIDE.read_text, "utf-8")}
 
     async def get_options(_data) -> dict[str, Any]:
-        return {**await available(hass), "defaults": {**_DEFAULTS, "jobs": default_jobs()}}
+        options = await available(hass)
+        # The settings of thermostats that cannot be copied would only make the answer long.
+        options["existing"] = [
+            {key: item[key] for key in ("id", "name", "integration", "problem")} if item["problem"] else item
+            for item in options["existing"]
+        ]
+        return {**options, "defaults": {**_DEFAULTS, "jobs": default_jobs()}}
 
     async def start_comparison(data) -> dict[str, Any]:
         manager = _manager(hass)

@@ -10,6 +10,7 @@ CONF_INITIAL_TEMP = "initial_temperature"
 CONF_EXTERNAL_TEMP = "external_temperature_entity"
 CONF_EXTERNAL_TEMP_FIXED = "external_temperature_fixed"
 CONF_UPDATE_INTERVAL = "update_interval_seconds"
+CONF_SIMULATE_TRV = "simulate_trv"  # set by comparisons, not by the forms
 
 # ---------------------------------------------------------------------------
 # Config keys — Simple (R1C1) model

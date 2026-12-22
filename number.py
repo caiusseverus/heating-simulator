@@ -36,6 +36,9 @@ async def async_setup_entry(
         if simulator.compensation is not None and simulator.compensation.uses_room:
             entities.append(RoomTargetTemperatureNumber(simulator, entry))
 
+    if simulator.trv is not None:
+        entities += [TrvDegreeNumber(simulator, entry, "opening"), TrvDegreeNumber(simulator, entry, "closing")]
+
     # Weather disturbance number entities — only shown when the
     # corresponding sensitivity coefficient is non-zero (i.e. the feature
     # is intentionally enabled in config). If the coefficient is 0 the
@@ -119,6 +122,30 @@ class PowerInputNumber(_BaseNumber):
 
     async def async_set_native_value(self, value: float) -> None:
         self._sim.set_linear_power(value)
+
+
+class TrvDegreeNumber(_BaseNumber):
+    """Valve position of the simulated TRV, while it calls for heat or while it does not."""
+
+    _attr_native_min_value = 0.0
+    _attr_native_max_value = 100.0
+    _attr_native_step = 1.0
+    _attr_native_unit_of_measurement = "%"
+    _attr_mode = NumberMode.BOX
+    _attr_icon = "mdi:valve"
+
+    def __init__(self, sim, entry, kind: str):
+        super().__init__(sim, entry)
+        self._kind = kind
+        self._attr_unique_id = f"{entry.entry_id}_trv_{kind}"
+        self._attr_name = f"TRV {kind.capitalize()} Degree"
+
+    @property
+    def native_value(self):
+        return getattr(self._sim.trv, self._kind)
+
+    async def async_set_native_value(self, value: float) -> None:
+        self._sim.update_trv(**{self._kind: value})
 
 
 class ExternalTempOverride(_BaseNumber):

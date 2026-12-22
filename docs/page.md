@@ -15,7 +15,7 @@ The page reads the thermostat's settings and swaps its entities for simulated on
 
 For Versatile Thermostat, the central configuration and plugins such as SmartPI are copied too. Window, motion, power, presence and central boiler features are switched off, because the simulation has nothing to drive them.
 
-Only thermostats set up through the user interface can be copied. Thermostats that control another thermostat (`over_climate`) cannot.
+Only thermostats set up through the user interface can be copied. A Versatile Thermostat that controls a TRV (`over_climate`) can be copied if it sets the valve directly, with opening and closing degrees. It then gets a simulated TRV, described in [the runner's guide](simrunner.md#simulated-trv). Others that control another thermostat cannot, because the other thermostat's own control is not known.
 
 ## Testing SmartPI settings
 

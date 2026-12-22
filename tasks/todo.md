@@ -305,8 +305,13 @@ Scope: review only; no runtime code changed.
 - [x] Actions to start, follow, stop and delete comparisons, and to read samples, debug values and logs.
 - [x] Compare another version of an integration from a folder below the configuration folder.
 - [x] Guide for agents, also returned by `get_agent_guide`.
-- [ ] Test through ha-mcp on the owner's Home Assistant, once updated.
+- [x] Test through ha-mcp on the owner's Home Assistant.
+- [ ] Repeat the copy of a thermostat there after the fixes below.
+- [x] Copy `over_climate` thermostats with valve regulation, onto a simulated TRV (`trv.py`, `climate.py`).
+  - Checked with the owner's Living Room and Dining Room settings (two TRVs), with Versatile Thermostat 13 and SmartPI: the valve holds the degree that was sent.
+- [ ] Try that copy on the owner's server.
 
 ## Review
 
-- Every example in the guide was run against a temporary Home Assistant with SmartPI, through its REST API. ha-mcp itself has not been used yet.
+- Every example in the guide was run against a temporary Home Assistant with SmartPI, through its REST API.
+- On the owner's server, through ha-mcp, SmartPI defaults ran and could be read. It showed these faults, now fixed: plugins unrelated to the algorithm were copied (a dashboard stopped the run), a plugin entry with the same name made a thermostat ambiguous, a "last seen" sensor was taken for the room temperature, the suggested wait was too long, and SmartPI field names differ by version.

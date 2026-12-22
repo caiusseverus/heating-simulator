@@ -120,6 +120,7 @@ class CoordinatorTimingTests(unittest.TestCase):
         sim.update_interval = interval
         sim._last_update_time = 0.0
         sim.compensation = None
+        sim.trv = None
         sim._next_compensation_time = None
         sim._sim_time_s = 0.0
         sim._pwm_on = False
@@ -285,6 +286,7 @@ class RadiatorCompensationTimingTests(unittest.TestCase):
             initial_external_temp=20.0,
             flow_temperature=61.0,
         )
+        sim.trv = None
         sim.compensation = COMPENSATION_MODULE.FlowCompensation.from_config({
             COMPENSATION_MODULE.CONF_COMPENSATION_MODE: mode,
             COMPENSATION_MODULE.CONF_WEATHER_COEFFICIENT: 1.0,
