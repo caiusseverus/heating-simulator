@@ -1,6 +1,6 @@
 # What's new
 
-Changes on the `dev` branch since `main`, as of 22 December 2026.
+Version 1.1.0, compared with 1.0.0.
 
 You can now test a thermostat over several simulated days in minutes, compare settings side by side, and see why an algorithm did what it did. No real heating hardware is needed.
 
@@ -28,7 +28,7 @@ You can now test a thermostat over several simulated days in minutes, compare se
 ## Before you update
 
 - **Results will differ** from earlier versions for radiator rooms, and for R2C2 rooms that use wind or rain. Repeat old tests before comparing with them.
-- Copy the whole `heating_simulator` folder, including its subfolders, then restart Home Assistant.
+- Install or update [through HACS](../README.md#installation), or copy the whole `heating_simulator` folder, including its subfolders. Then restart Home Assistant.
 
 ## Known limits
 

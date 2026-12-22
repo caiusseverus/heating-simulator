@@ -35,10 +35,19 @@ A custom integration providing physics-based room thermal models for testing and
 
 ## Installation
 
-1. Copy the whole `heating_simulator` folder, including its subfolders, into your HA `config/custom_components/`.
-2. Restart Home Assistant.
-3. **Settings → Devices & Services → Add Integration → Heating Simulator**
-4. Choose a building and heating type, or enter your own settings: first the name, model and temperatures, then the model's parameters, sensor imperfection and disturbances.
+With [HACS](https://hacs.xyz), which also tells you about updates:
+
+1. In HACS, open the menu at the top right and choose **Custom repositories**.
+2. Add `https://github.com/caiusseverus/heating-simulator` with the type **Integration**.
+3. Find **Heating Simulator** in HACS and download it.
+
+Or by hand: copy this repository into `config/custom_components/heating_simulator`, including its subfolders.
+
+Then:
+
+1. Restart Home Assistant.
+2. **Settings → Devices & Services → Add Integration → Heating Simulator**
+3. Choose a building and heating type, or enter your own settings: first the name, model and temperatures, then the model's parameters, sensor imperfection and disturbances.
 
 To reconfigure without removing the entry: **Settings → Devices & Services → Heating Simulator → Configure**.
 
