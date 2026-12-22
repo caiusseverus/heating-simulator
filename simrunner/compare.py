@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -25,7 +26,8 @@ METRICS = {
 
 
 def compare(
-    scenario: Path, variants: list[str | None], repeats: int, jobs: int, options: list[str], csv_file: Path | None
+    scenario: Path, variants: list[str | None], repeats: int, jobs: int, options: list[str],
+    csv_file: Path | None, debug_folder: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Run every variant `repeats` times and return one record per run."""
     planned = [(variant, repeat) for repeat in range(1, repeats + 1) for variant in variants]
@@ -39,6 +41,9 @@ def compare(
                 command.append(f"--variant={variant}")
             if csv_file:
                 command += ["--csv", f"{folder}/{index}.csv"]
+            if debug_folder:
+                name = _folder_name(variants.index(variant) + 1, variant or scenario.stem)
+                command += ["--debug", str(debug_folder / name / f"repeat-{repeat}")]
             done = subprocess.run(command, capture_output=True, text=True, check=False)
             record = {"variant": variant or scenario.stem, "repeat": repeat}
             if done.returncode:
@@ -58,6 +63,11 @@ def compare(
         if csv_file:
             _join_samples(Path(folder), ordered, csv_file)
     return ordered
+
+
+def _folder_name(number: int, variant: str) -> str:
+    """Return a name that is safe on any system. The number keeps similar names apart."""
+    return f"{number}-{re.sub(r'[^\w.-]+', '-', variant).strip('-.')}"
 
 
 def _join_samples(folder: Path, runs: list[dict[str, Any]], csv_file: Path) -> None:

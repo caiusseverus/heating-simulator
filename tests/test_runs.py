@@ -2,12 +2,15 @@
 
 import asyncio
 import copy
+import gzip
 import importlib
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
 CAN_RUN = all(importlib.util.find_spec(name) for name in ("homeassistant", "time_machine", "yaml"))
@@ -77,6 +80,16 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("mistyped", warnings[0])
         self.assertEqual(dict(entry.options), before)
 
+    async def test_a_changed_setting_applies_wherever_it_is_held(self):
+        thermostats = importlib.import_module("custom_components.heating_simulator.thermostats")
+        entries = [
+            {"domain": "vtherm_smartpi", "data": {"deadband": 1}, "options": {"deadband": 2}},
+            {"domain": "versatile_thermostat", "data": {"deadband": 3, "cycle_min": 5}, "options": {}},
+        ]
+        self.assertEqual(thermostats._change(entries, {"deadband": 9, "vtherm_smartpi": {"typo": 1}}), ["typo"])
+        self.assertEqual([entries[0]["data"]["deadband"], entries[0]["options"]["deadband"]], [9, 9])
+        self.assertEqual(entries[1]["data"], {"deadband": 9, "cycle_min": 5})
+
     async def test_impossible_requests_are_explained(self):
         for change, message in (
             ({"learning_days": 1}, "more days"), ({"warm_until": "06:30"}, "different times"),
@@ -92,7 +105,7 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_run_is_stored_and_survives_a_restart(self):
         manager = self.runs.RunManager(self.hass)
-        run_id = await manager.async_start(REQUEST)
+        run_id = await manager.async_start({**REQUEST, "debug": True})
         with self.assertRaisesRegex(self.runs.RunError, "still running"):
             await manager.async_start(REQUEST)
         await self._finish(manager)
@@ -102,13 +115,26 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(later.runs[0]["summary"]["Default"]["energy_kwh"]["mean"], 1)
         series = await later.async_series(run_id)
         self.assertGreater(len(series["Default"]), 500)
+        with zipfile.ZipFile(later.debug_file(run_id)) as archive:
+            self.assertEqual(sorted(archive.namelist()), [
+                "1-Default/repeat-1/log.txt.gz", "1-Default/repeat-1/states.jsonl.gz", "samples.csv", "scenario.yaml",
+            ])
+            lines = gzip.decompress(archive.read("1-Default/repeat-1/states.jsonl.gz")).decode().splitlines()
+            log = gzip.decompress(archive.read("1-Default/repeat-1/log.txt.gz")).decode()
+        states = [json.loads(line) for line in lines]
+        self.assertEqual({state["entity_id"] for state in states}, {"climate.room_thermostat"})
+        self.assertIn(21.0, [state["attributes"]["temperature"] for state in states])
+        self.assertTrue(states[-1]["time"].startswith("2026-01-0"))
+        self.assertGreater(states[-1]["elapsed_s"], 80_000)
+        self.assertIn("generic_thermostat", log)
+        self.assertIsNone(later.debug_file("../../secrets"))
         await later.async_delete(run_id)
         self.assertEqual(later.runs, [])
 
     async def test_stopping_leaves_nothing_behind(self):
         manager = self.runs.RunManager(self.hass)
         before = set(Path("/dev/shm").glob("heating_simulator_*"))
-        await manager.async_start({**REQUEST, "days": 20})
+        run_id = await manager.async_start({**REQUEST, "days": 20, "debug": True})
         for _ in range(100):
             await asyncio.sleep(0.1)
             if manager._process:
@@ -118,6 +144,8 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
         await manager.async_cancel()
         self.assertEqual(manager.runs[0]["status"], "cancelled")
         self.assertIsNotNone(process.returncode)
+        self.assertFalse((manager._folder / run_id / "debug").exists())
+        self.assertIsNone(manager.debug_file(run_id))
         self.assertEqual(set(Path("/dev/shm").glob("heating_simulator_*")), before)
 
 

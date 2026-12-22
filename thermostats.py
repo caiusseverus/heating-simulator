@@ -200,8 +200,12 @@ async def _from_template(hass: HomeAssistant, key: str, electric: bool) -> tuple
     if key == "tpi":
         data |= {"tpi_coef_int": 0.6, "tpi_coef_ext": 0.01}
     else:
+        version = await _flow_version(hass, SMARTPI)
+        constants = await (await loader.async_get_integration(hass, SMARTPI)).async_get_platform("const")
         entries.append({
-            "id": "smartpi", "domain": SMARTPI, "title": "SmartPI", "data": {}, **await _flow_version(hass, SMARTPI)
+            # SmartPI finds the settings for all thermostats by this unique ID.
+            "id": "smartpi", "domain": SMARTPI, "title": "SmartPI", "unique_id": SMARTPI, **version,
+            "data": dict(getattr(constants, "DEFAULT_OPTIONS", {})),
         })
     entries.append({
         "id": "thermostat", "domain": VTHERM, "title": "Thermostat", "unique_id": "thermostat",
@@ -250,14 +254,14 @@ def _change(entries: list[dict[str, Any]], changes: dict[str, Any]) -> list[str]
             unknown += _change(domain_entries, value)
             continue
         owners = [
-            (entry, part) for entry in reversed(entries) for part in ("options", "data") if key in entry.get(part, {})
+            (entry, part) for entry in entries for part in ("options", "data") if key in entry.get(part, {})
         ]
-        if owners:
-            entry, part = owners[0]
-        else:
-            entry, part = main, "options" if main.get("options") else "data"
+        if not owners:
+            owners = [(main, "options" if main.get("options") else "data")]
             unknown.append(key)
-        entry.setdefault(part, {})[key] = value
+        # In every place that has it, because one entry's settings can override another's.
+        for entry, part in owners:
+            entry.setdefault(part, {})[key] = value
     return unknown
 
 
@@ -303,6 +307,9 @@ async def prepare(hass: HomeAssistant, wanted: dict[str, Any], electric: bool) -
         role = controls[0]
         entries = [_copy_entry(item, roles) for item in (*companions, entry)]
     unknown = _change(entries, changes)
+    # Plugins last. A new Versatile Thermostat then starts its algorithm once it is
+    # registered, which SmartPI needs before it can add its diagnostics sensor.
+    entries.sort(key=lambda entry: entry["domain"].startswith("vtherm_"))
     return Copy(
         {
             "actuator": PLACEHOLDERS[role],

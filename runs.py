@@ -16,14 +16,18 @@ import shutil
 import signal
 import sys
 import tempfile
+import zipfile
 from collections import deque
 from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
 import yaml
+from aiohttp import web
 from homeassistant.components import websocket_api
+from homeassistant.components.http import KEY_HASS_USER
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
 from homeassistant.helpers.json import JSONEncoder
 from homeassistant.requirements import RequirementsNotFound, async_process_requirements
 from homeassistant.util import dt as dt_util, ulid as ulid_util
@@ -174,6 +178,18 @@ def read_series(csv_file: Path) -> dict[str, list[list[Any]]]:
     return series
 
 
+def pack_debug(folder: Path) -> int:
+    """Put a run's debug output and everything needed to repeat it in one file. Return its size."""
+    with zipfile.ZipFile(folder / "debug.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in ("scenario.yaml", "samples.csv"):
+            if (folder / name).exists():
+                archive.write(folder / name, name)
+        for file in sorted((folder / "debug").rglob("*.gz")):
+            archive.write(file, file.relative_to(folder / "debug"), zipfile.ZIP_STORED)
+    shutil.rmtree(folder / "debug", ignore_errors=True)
+    return (folder / "debug.zip").stat().st_size
+
+
 class RunManager:
     """Start, follow and store runs. One comparison runs at a time."""
 
@@ -240,6 +256,8 @@ class RunManager:
             await async_process_requirements(self._hass, DOMAIN, [REQUIREMENT], False)
             await self._hass.async_add_executor_job(self._write_scenario, folder, run, scenario)
             run |= await self._execute(run, folder, work_folder)
+            if (folder / "debug").is_dir():  # also after a failure, when it matters most
+                run["debug_bytes"] = await self._hass.async_add_executor_job(pack_debug, folder)
         except asyncio.CancelledError:
             await self._kill()
             if run["status"] == "running":
@@ -251,7 +269,8 @@ class RunManager:
             run |= {"status": "failed", "error": "Unexpected error. See the Home Assistant log."}
         finally:
             self._process = None
-            await self._hass.async_add_executor_job(shutil.rmtree, work_folder, True)
+            for unfinished in (work_folder, folder / "debug"):
+                await self._hass.async_add_executor_job(shutil.rmtree, unfinished, True)
             run["finished"] = dt_util.utcnow().isoformat()
         await self._hass.async_add_executor_job(self._write_run, folder, run)
         await self._prune()
@@ -283,10 +302,11 @@ class RunManager:
 
     async def _execute(self, run: dict[str, Any], folder: Path, work_folder: str) -> dict[str, Any]:
         request = run["request"]
+        debug = ("--debug", str(folder / "debug")) if request.get("debug") else ()
         self._process = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "simrunner", str(folder / "scenario.yaml"),
             "--json", "--low-priority", "--csv", str(folder / "samples.csv"),
-            "--repeats", str(request["repeats"]), "--jobs", str(request["jobs"]),
+            "--repeats", str(request["repeats"]), "--jobs", str(request["jobs"]), *debug,
             cwd=Path(__file__).parent, env=self._environment(work_folder), start_new_session=True,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
@@ -339,6 +359,11 @@ class RunManager:
         file = self._folder / run_id / "series.json"
         return json.loads(await self._hass.async_add_executor_job(file.read_text))
 
+    def debug_file(self, run_id: str) -> Path | None:
+        """Return the debug output of a run, if it has any."""
+        run = self._runs.get(run_id)
+        return self._folder / run_id / "debug.zip" if run and run.get("debug_bytes") else None
+
     async def async_delete(self, run_id: str) -> None:
         run = self._runs.get(run_id)
         if run is None:
@@ -381,6 +406,7 @@ REQUEST_SCHEMA = vol.Schema({
     vol.Required("learning_days"): vol.All(int, vol.Range(min=0, max=30)),
     vol.Required("repeats"): vol.All(int, vol.Range(min=1, max=10)),
     vol.Required("jobs"): vol.All(int, vol.Range(min=1, max=32)),
+    vol.Optional("debug", default=False): bool,
 })
 
 
@@ -475,6 +501,23 @@ async def _ws_delete(hass, connection, msg) -> None:
     connection.send_result(msg["id"])
 
 
+class DebugView(HomeAssistantView):
+    """Download the debug output of a run."""
+
+    url = f"/api/{DOMAIN}/runs/{{run_id}}/debug"
+    name = f"api:{DOMAIN}:runs:debug"
+
+    async def get(self, request: web.Request, run_id: str) -> web.StreamResponse:
+        if not request[KEY_HASS_USER].is_admin:
+            raise web.HTTPForbidden
+        manager = request.app[KEY_HASS].data.get(DATA_RUNS)
+        if manager is None or (file := manager.debug_file(run_id)) is None:
+            raise web.HTTPNotFound
+        return web.FileResponse(
+            file, headers={"Content-Disposition": f'attachment; filename="simulation-{run_id}.zip"'}
+        )
+
+
 PANEL_URL = "heating-simulator"
 _FRONTEND = Path(__file__).parent / "frontend"
 
@@ -495,6 +538,7 @@ async def async_setup_page(hass: HomeAssistant) -> None:
         await hass.http.async_register_static_paths([StaticPathConfig(url, str(_FRONTEND), False)])
         for command in (_ws_options, _ws_subscribe, _ws_start, _ws_cancel, _ws_series, _ws_delete):
             websocket_api.async_register_command(hass, command)
+        hass.http.register_view(DebugView())
         hass.data[f"{DATA_RUNS}_registered"] = True
     await panel_custom.async_register_panel(
         hass, PANEL_URL, "heating-simulator-panel",

@@ -17,18 +17,29 @@ For Versatile Thermostat, the central configuration and plugins such as SmartPI 
 
 Only thermostats set up through the user interface can be copied. Thermostats that control another thermostat (`over_climate`) cannot.
 
-To change a setting of a central configuration or plugin, indent it under the integration's name:
+## Testing SmartPI settings
+
+You do not need to set up a thermostat first. Add **Versatile Thermostat, SmartPI defaults** once unchanged, then again with your settings under **Change settings**:
 
 ```yaml
-vtherm_smartpi:
-  some_setting: 1
+smart_pi_deadband: 0.1
+smart_pi_use_ff3: false
+cycle_min: 10
 ```
+
+A setting is changed wherever it is stored. To change it only in SmartPI's own settings, indent it under `vtherm_smartpi:`.
 
 ## Reading the results
 
 - Scores leave out the learning days.
 - With repeats, the lowest and highest result are shown under each average. If two ranges overlap, the difference may be chance.
 - The charts show the first repeat.
+
+## Debug output
+
+Tick **Record debug output** before starting, then use **Download debug output** in the result. The file contains every state the thermostats published, their debug logs, the samples and the scenario. SmartPI's debug option is turned on for you. The [runner guide](simrunner.md#debug-output) describes the files and how to load them.
+
+The scenario includes the settings of any thermostat you copied. Check it before sharing the file.
 
 ## Load on your computer
 

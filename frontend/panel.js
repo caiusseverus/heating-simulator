@@ -75,6 +75,7 @@ button { font: inherit; cursor: pointer; border-radius: 6px; padding: 8px 16px; 
 button.main { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
 button:disabled { opacity: .5; cursor: default; }
 .thermostat { border: 1px solid var(--divider-color); border-radius: 8px; padding: 12px; margin-bottom: 8px; }
+.check { display: flex; gap: 8px; margin-top: 16px; font-size: 14px; } .check input { width: auto; margin: 2px 0 0; } .check small { display: block; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row > .grow { flex: 1; min-width: 160px; }
 details { margin-top: 8px; } summary { cursor: pointer; font-size: 14px; }
@@ -269,6 +270,7 @@ class HeatingSimulatorPanel extends HTMLElement {
     i.learning = number(1, 0, 30);
     i.repeats = number(3, 1, 10);
     i.jobs = number(Math.max(1, Math.min(2, Math.floor(options.processors / 2))), 1, options.processors);
+    i.debug = h("input", { type: "checkbox" });
     i.name = h("input", { type: "text", maxLength: 250, placeholder: "Named after the thermostats if left empty" });
     const buildingField = field("Building", i.building, " ");
     const heatingField = field("Heating", i.heating, " ");
@@ -308,6 +310,8 @@ class HeatingSimulatorPanel extends HTMLElement {
           field("Repeats", i.repeats, "Shows how much results vary by chance"),
           field("Runs at once", i.jobs, `Each needs about 250 MB of memory. This computer has ${options.processors} processor threads.`),
           field("Name", i.name)),
+        h("label", { className: "check" }, i.debug, h("span", {}, "Record debug output",
+          h("small", {}, "Everything each thermostat published and logged, including SmartPI's diagnostics. Allow about 4 MB for each simulated day of each run."))),
         this.formError,
         h("p", { style: "margin:16px 0 0" }, this.startButton)),
     );
@@ -366,7 +370,7 @@ class HeatingSimulatorPanel extends HTMLElement {
       thermostats: this.chosen.map((item, index) => ({ name: names[index], source: item.source, id: item.id, roles: item.roles, changes: item.changes.value })),
       comfort: Number(i.comfort.value), setback: Number(i.setback.value), warm_from: i.from.value, warm_until: i.until.value,
       outdoor_mean: Number(i.outdoorMean.value), outdoor_swing: Number(i.outdoorSwing.value),
-      days: Number(i.days.value), learning_days: Number(i.learning.value), repeats: Number(i.repeats.value), jobs: Number(i.jobs.value),
+      days: Number(i.days.value), learning_days: Number(i.learning.value), repeats: Number(i.repeats.value), jobs: Number(i.jobs.value), debug: i.debug.checked,
     };
     this.showError();
     this.startButton.disabled = true;
@@ -431,10 +435,19 @@ class HeatingSimulatorPanel extends HTMLElement {
       h("h2", {}, run.name),
       run.error ? h("div", { className: "message error" }, run.error) : null,
       run.status === "cancelled" ? h("p", {}, "This comparison was stopped before it finished.") : null,
+      run.debug_bytes ? h("p", {}, h("button", { onclick: () => this.download(run) }, `Download debug output (${(run.debug_bytes / 1e6).toFixed(1)} MB)`)) : null,
       ...run.warnings.map((text) => h("div", { className: "message" }, text)),
       ...(run.summary ? [this.scoreTable(run, colors), h("p", { className: "quiet", style: "margin-top:12px" }, this.explain(run))] : []),
       ...(this.series ? this.chartParts(run, colors) : []),
     );
+  }
+
+  async download(run) {
+    const { path } = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/runs/${run.id}/debug` });
+    const link = h("a", { href: path, download: "" });
+    this.result.append(link);
+    link.click();
+    link.remove();
   }
 
   explain(run) {

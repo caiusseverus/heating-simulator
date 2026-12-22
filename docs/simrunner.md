@@ -26,6 +26,7 @@ Run from the root of this repository:
 | `--csv FILE` | Write every sample. A comparison writes all its runs to this one file. |
 | `--repeats N` | Runs of each variant in a comparison, 3 by default |
 | `--jobs N` | Runs at once, by default half the processor's threads. Each needs about 250 MB of memory. |
+| `--debug FOLDER` | Write everything the thermostat published and logged. See [Debug output](#debug-output). |
 | `--json` | Print a comparison as JSON, with every run, instead of a table |
 | `--variant NAME`, `--repeat N` | Run one part of a comparison alone, with the same result |
 | `--attributes` | Include the thermostat's final attributes in the summary |
@@ -100,6 +101,32 @@ Scores use the true room temperature, not the sensor reading.
 | `actuator_changes` | State changes of the valve or switch |
 
 The first two include warm-up and cool-down after each target change.
+
+## Debug output
+
+`--debug FOLDER` records what the thermostat did and why. A comparison makes a subfolder for each run, such as `1-SmartPI/repeat-1`. Each has two compressed files, with simulated times:
+
+| File | Contents |
+|---|---|
+| `states.jsonl.gz` | One JSON object per line for every state the thermostat's entities wrote: `time`, `elapsed_s`, `entity_id`, `state` and `attributes` |
+| `log.txt.gz` | The debug log of the thermostat's integrations |
+
+SmartPI's debug option is turned on for you. Its full diagnostics are in the attributes of the entity ending in `_smartpi_diagnostics`, one line per publication. To load them as a table with pandas:
+
+```python
+import pandas as pd
+
+states = pd.read_json("states.jsonl.gz", lines=True)
+rows = states[states.entity_id.str.endswith("_smartpi_diagnostics")]
+diagnostics = pd.json_normalize(rows.attributes.tolist()).set_index(rows.elapsed_s / 3600)
+diagnostics[["debug.u_ff", "debug.u_pi", "debug.on_percent"]].plot()
+```
+
+To search the log: `zgrep "SmartPI" log.txt.gz`.
+
+Allow about 4 MB per simulated day for SmartPI. SmartPI's debug option moves its timing by about a microsecond, so a run with `--debug` can differ very slightly from one without. The files always describe the run whose scores you see.
+
+List a Versatile Thermostat plugin after the thermostat in `thermostat.entries`. Otherwise SmartPI cannot add its diagnostics entity.
 
 ## How the clock works
 

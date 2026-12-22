@@ -15,10 +15,6 @@ thermostat:
     versatile_thermostat: ${VTHERM_DIR}
     vtherm_smartpi: ${SMARTPI_DIR}
   entries:
-    - id: smartpi
-      domain: vtherm_smartpi
-      title: SmartPI defaults
-      data: {}
     - id: vtherm
       domain: versatile_thermostat
       title: VTherm
@@ -47,6 +43,12 @@ thermostat:
         safety_delay_min: 60
         safety_min_on_percent: 0.5
         safety_default_on_percent: 0.1
+    # After the thermostat, or SmartPI cannot add its diagnostics sensor.
+    - id: smartpi
+      domain: vtherm_smartpi
+      title: SmartPI defaults
+      unique_id: vtherm_smartpi  # how SmartPI finds the settings for all thermostats
+      data: {}
 events:
   - {at: 0, action: climate.set_hvac_mode, data: {hvac_mode: heat}}
   - {at: 0, action: climate.set_temperature, data: {temperature: 18}}

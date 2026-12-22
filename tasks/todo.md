@@ -287,3 +287,15 @@ Scope: review only; no runtime code changed.
 - Faults found and fixed that way: settings with special text types could not be saved, and stopped runs left folders in memory.
 - Not tested on Home Assistant OS or a small computer.
 - Profile limits are listed in docs/room-profiles.md.
+
+# Debug output from fast runs
+
+- [x] Record every state the thermostat's entities write, and its debug log, with simulated times.
+- [x] Turn on SmartPI's debug option, and start entries in an order that lets it add its diagnostics sensor.
+- [x] Option and download on the page, `--debug` on the command line.
+- [x] Changed SmartPI settings on the page now reach SmartPI.
+
+## Review
+
+- Recording leaves the samples identical. SmartPI's own debug option shifts its timing by microseconds, which can move an occasional valve step.
+- Tested with SmartPI from the command line and in a browser, including a copied thermostat.

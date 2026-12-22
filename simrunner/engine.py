@@ -17,13 +17,14 @@ from typing import Any
 
 from homeassistant import bootstrap, loader
 from homeassistant.config_entries import ConfigEntries, ConfigEntry, ConfigEntryState
-from homeassistant.const import EVENT_STATE_CHANGED
+from homeassistant.const import EVENT_HOMEASSISTANT_START, EVENT_HOMEASSISTANT_STARTED, EVENT_STATE_CHANGED
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_system import METRIC_SYSTEM
 
 from .clock import SimClock, create_loop
+from .debug import DebugRecorder, with_debug_settings
 from .scenario import ScenarioError, seconds
 
 ROOM_DOMAIN = "heating_simulator"
@@ -69,8 +70,17 @@ async def _start_home_assistant(config_dir: str, time_zone: str) -> HomeAssistan
     await bootstrap.async_load_base_functionality(hass)
     if not await async_setup_component(hass, "homeassistant", {}):
         raise ScenarioError("Home Assistant did not start")
-    hass.set_state(CoreState.running)
+    hass.set_state(CoreState.starting)
     return hass
+
+
+async def _finish_start(hass: HomeAssistant) -> None:
+    """Announce the end of startup, which thermostats wait for before they begin to control."""
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    await hass.async_block_till_done()
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
 
 
 async def _add_entry(hass: HomeAssistant, config: dict[str, Any]) -> None:
@@ -138,15 +148,18 @@ class _Recorder:
         })
 
 
-async def _run(scenario: dict[str, Any], config_dir: str) -> dict[str, Any]:
+async def _run(scenario: dict[str, Any], config_dir: str, debug: DebugRecorder | None) -> dict[str, Any]:
     hass = await _start_home_assistant(config_dir, scenario.get("time_zone", "Europe/London"))
     try:
         await _add_entry(hass, {
             "id": ROOM_ID, "domain": ROOM_DOMAIN, "title": "Room",
             "data": {"name": "Room", **scenario["room"]},
         })
+        if debug:
+            debug.listen(hass, {config["id"] for config in scenario["thermostat"]["entries"]}, time.time())
         for config in scenario["thermostat"]["entries"]:
-            await _add_entry(hass, config)
+            await _add_entry(hass, with_debug_settings(config) if debug else config)
+        await _finish_start(hass)
 
         climate = scenario["thermostat"].get("entity") or _only_climate(hass)
         actuator = _resolve(hass, scenario["thermostat"]["actuator"])
@@ -183,8 +196,8 @@ async def _run(scenario: dict[str, Any], config_dir: str) -> dict[str, Any]:
         await hass.async_stop(force=True)
 
 
-def run(scenario: dict[str, Any], base: Path, clock: SimClock) -> dict[str, Any]:
-    """Run a scenario and return its samples."""
+def run(scenario: dict[str, Any], base: Path, clock: SimClock, debug_folder: Path | None = None) -> dict[str, Any]:
+    """Run a scenario and return its samples. Debug output goes to `debug_folder`."""
     random.seed(scenario.get("seed", 0))
     # Home Assistant resolves local times through the process time zone as well.
     os.environ["TZ"] = scenario.get("time_zone", "Europe/London")
@@ -200,10 +213,14 @@ def run(scenario: dict[str, Any], base: Path, clock: SimClock) -> dict[str, Any]
             if not (folder / "manifest.json").is_file():
                 raise ScenarioError(f"No integration found in {folder}")
             (components / domain).symlink_to(folder)
+        domains = {entry["domain"] for entry in scenario["thermostat"]["entries"]}
+        debug = DebugRecorder(debug_folder, domains) if debug_folder else None
         loop = create_loop(clock)
         asyncio.set_event_loop(loop)
         try:
-            return loop.run_until_complete(_run(scenario, config_dir))
+            return loop.run_until_complete(_run(scenario, config_dir, debug))
         finally:
             asyncio.set_event_loop(None)
             loop.close()
+            if debug:
+                debug.close()
